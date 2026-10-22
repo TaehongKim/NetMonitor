@@ -35,8 +35,12 @@ namespace NetMonitor
         volatile string ruleBadText = "";
         volatile bool checking;
 
+        readonly bool demo;
+        int swapTick;
+
         public TrayApp(bool startHidden, bool demo)
         {
+            this.demo = demo;
             icons[(int)State.Ok] = MakeIcon(Color.FromArgb(46, 160, 67));
             icons[(int)State.RuleBad] = MakeIcon(Color.FromArgb(235, 170, 0));
             icons[(int)State.Paid] = MakeIcon(Color.FromArgb(214, 39, 40));
@@ -74,8 +78,21 @@ namespace NetMonitor
             if (!startHidden) ShowWindow();
         }
 
+        // 무료 어댑터가 다른 모델로 바뀌었는지 10초마다 확인해 자동으로 설정을 갱신한다
+        void CheckAdapterSwap()
+        {
+            if (demo || ++swapTick % 10 != 1) return;
+            AdapterWatch.Change c = AdapterWatch.Check(settings);
+            if (c == null) return;
+            form.RefreshSettingsList();
+            form.RefreshRules();
+            notify.ShowBalloonTip(10000, "NetMonitor", "어댑터 교체 감지: " + c.OldName + " → " + c.NewName
+                + "\n무료 어댑터 설정과 기본 인터페이스 고정에 자동 반영했습니다. 잘못됐다면 설정 탭에서 바꾸세요.", ToolTipIcon.Info);
+        }
+
         void Tick()
         {
+            CheckAdapterSwap();
             monitor.Sample();
             double rx, tx;
             monitor.Totals(out rx, out tx);

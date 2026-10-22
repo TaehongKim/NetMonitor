@@ -181,7 +181,18 @@ namespace NetMonitor
 
         public List<string> SelectedIps = new List<string>();
         public List<string> Interfaces = new List<string>();
-        public string Target { get { return tbTarget.Text.Trim(); } }
+        public string Target { get { return NormalizeTarget(tbTarget.Text); } }
+
+        // 한글 IME 상태에서 입력한 전각 문자(１９２．１６８．０．１)나 마침표(。), 보이지 않는 공백이 섞여도
+        // IP/도메인으로 인식되도록 반각으로 바꾼다. (전각이면 IP로 인식되지 않아 도메인으로 조회하다 실패한다)
+        public static string NormalizeTarget(string text)
+        {
+            string t = (text ?? "").Normalize(System.Text.NormalizationForm.FormKC);
+            t = t.Replace('。', '.');
+            foreach (char z in new char[] { '​', '‌', '‍', '﻿' }) t = t.Replace(z.ToString(), "");
+            return t.Trim();
+        }
+
         public int Metric { get { return (int)num.Value; } }
         bool IsIp { get { IPAddress a; return IPAddress.TryParse(Target, out a); } }
 
@@ -259,6 +270,7 @@ namespace NetMonitor
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoLookup(); }   // 엔터는 조회 (창이 닫히지 않게)
             };
             tbTarget.TextChanged += delegate { UpdateState(); };
+            tbTarget.Leave += delegate { if (tbTarget.Text != Target) tbTarget.Text = Target; };   // 전각 입력을 반각으로 바꿔 보여준다
             UpdateState();
         }
 
@@ -268,7 +280,7 @@ namespace NetMonitor
             bool ip = IsIp;
             btnLookup.Enabled = !ip && Target.Length > 0;
             cmbDns.Enabled = !ip; rbDomain.Enabled = !ip; rbIps.Enabled = !ip; clbIps.Enabled = !ip;
-            if (ip) { clbIps.Items.Clear(); lblLookup.ForeColor = SystemColors.GrayText; lblLookup.Text = "IP 주소는 조회 없이 그대로 규칙으로 추가됩니다."; }
+            if (ip) { clbIps.Items.Clear(); lblLookup.ForeColor = SystemColors.GrayText; lblLookup.Text = "IP 주소(" + Target + ")로 인식했습니다. 조회 없이 이 IP가 그대로 규칙으로 추가됩니다."; }
         }
 
         void DoLookup()

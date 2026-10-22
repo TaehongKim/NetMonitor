@@ -598,7 +598,9 @@ if ($InstallTask) { Install-AutoSync; exit }
 if ($UninstallTask) { Uninstall-AutoSync; exit }
 if ($AddTarget) {
     # 쉼표로 여러 목적지를 한 번에 추가할 수 있다 (관리자 권한 확인 한 번으로 처리)
-    foreach ($t in @($AddTarget -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+    # 전각 문자(１９２．１６８．０．１)·마침표(。)·보이지 않는 공백은 반각으로 바꿔서 IP/도메인으로 인식되게 한다
+    $AddTarget = $AddTarget.Normalize([Text.NormalizationForm]::FormKC).Replace([string][char]0x3002, '.')
+    foreach ($t in @($AddTarget -split ',' | ForEach-Object { ($_ -replace '[​-‍﻿]', '').Trim() } | Where-Object { $_ })) {
         Add-RouteEntry -TargetIn $t -InterfaceIn $Interface -MetricIn $Metric -DnsIn $Dns -AllRecordsIn (-not $FirstOnly)
     }
     exit

@@ -530,6 +530,7 @@ namespace NetMonitor
     public class FreeEntry
     {
         public string Name = "", Mac = "", Description = "";
+        public string Kind = "";     // "wireless" / "wired" (어댑터 교체 감지용. 비어 있으면 설명으로 추정)
 
         // MAC이 있으면 MAC으로 우선 판단(가장 안정적). 없으면 이름 일치 또는 설명 일부 포함으로 판단.
         public bool Matches(string name, string mac, string description)
@@ -547,6 +548,8 @@ namespace NetMonitor
         public List<FreeEntry> FreeAdapters = new List<FreeEntry>();
         public double PaidThresholdKBps = 5;
         public bool Configured;      // 사용자가 무료/유료 어댑터를 한 번이라도 저장했는지
+        public List<string> KnownMacs = new List<string>();   // 이미 본 어댑터 MAC (새 어댑터 판별용)
+        public bool KnownSeeded;     // KnownMacs를 한 번이라도 채웠는지 (예전 설정 파일은 false)
 
         static string PathOf { get { return Path.Combine(Store.Dir, "NetMonitor.settings.json"); } }
 
@@ -576,12 +579,19 @@ namespace NetMonitor
                             if (eo.ContainsKey("Name")) e.Name = Convert.ToString(eo["Name"]);
                             if (eo.ContainsKey("Mac")) e.Mac = Convert.ToString(eo["Mac"]);
                             if (eo.ContainsKey("Description")) e.Description = Convert.ToString(eo["Description"]);
+                            if (eo.ContainsKey("Kind") && eo["Kind"] != null) e.Kind = Convert.ToString(eo["Kind"]);
                         }
                         else { e.Name = Convert.ToString(o); e.Description = e.Name; }   // 예전 문자열 형식
                         s.FreeAdapters.Add(e);
                     }
                 }
                 if (d.ContainsKey("PaidThresholdKBps")) s.PaidThresholdKBps = Convert.ToDouble(d["PaidThresholdKBps"]);
+                object[] known = d.ContainsKey("KnownMacs") ? d["KnownMacs"] as object[] : null;
+                if (known != null)
+                {
+                    s.KnownSeeded = true;
+                    foreach (object o in known) s.KnownMacs.Add(Convert.ToString(o));
+                }
             }
             catch { }
             return s;
@@ -595,12 +605,13 @@ namespace NetMonitor
                 foreach (FreeEntry e in FreeAdapters)
                 {
                     Dictionary<string, object> eo = new Dictionary<string, object>();
-                    eo["Name"] = e.Name; eo["Mac"] = e.Mac; eo["Description"] = e.Description;
+                    eo["Name"] = e.Name; eo["Mac"] = e.Mac; eo["Description"] = e.Description; eo["Kind"] = e.Kind;
                     list.Add(eo);
                 }
                 Dictionary<string, object> d = new Dictionary<string, object>();
                 Configured = true;
                 d["Configured"] = true; d["FreeAdapters"] = list; d["PaidThresholdKBps"] = PaidThresholdKBps;
+                if (KnownSeeded) d["KnownMacs"] = KnownMacs;
                 File.WriteAllText(PathOf, new JavaScriptSerializer().Serialize(d));
             }
             catch { }
@@ -613,6 +624,210 @@ namespace NetMonitor
         }
 
         public bool IsFree(Series s) { return IsFree(s.Name, s.Mac, s.Description); }
+    }
+
+    // ── 무료 어댑터 교체 감지 ─────────────────────────────────────
+    // USB 동글을 다른 모델로 바꾸면 MAC·이름·설명이 모두 달라져 무료 지정이 풀린다.
+    // 등록된 무료 어댑터가 사라지고, 같은 종류(무선/유선)의 새 어댑터가 정확히 하나 나타나면
+    // 설정(무료 목록)과 기본 인터페이스 고정(default.json), 규칙의 어댑터 이름을 함께 갱신한다.
+    public static class AdapterWatch
+    {
+        public class Change
+        {
+            public string OldName = "", OldDescription = "", NewName = "", NewMac = "", NewDescription = "";
+            public int RulesRenamed;
+            public bool DefaultUpdated;
+        }
+
+        static readonly string[] Virtual = { "TAP", "Virtual", "VPN", "Bluetooth", "Hyper-V", "VMware", "Loopback", "Miniport", "Pseudo" };
+
+        static bool IsPhysical(NetworkInterface n)
+        {
+            if (n.NetworkInterfaceType == NetworkInterfaceType.Loopback || n.NetworkInterfaceType == NetworkInterfaceType.Tunnel) return false;
+            if (Store.MacOf(n).Length == 0) return false;
+            string d = n.Description ?? "";
+            foreach (string v in Virtual) if (d.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            return true;
+        }
+
+        static string KindOfNic(NetworkInterface n)
+        {
+            return n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? "wireless" : "wired";
+        }
+
+        static string KindOfEntry(FreeEntry e)
+        {
+            if (!string.IsNullOrEmpty(e.Kind)) return e.Kind;
+            string d = (e.Description ?? "") + " " + (e.Name ?? "");
+            string[] w = { "Wireless", "Wi-Fi", "WiFi", "802.11", "WLAN" };
+            foreach (string x in w) if (d.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0) return "wireless";
+            return "wired";
+        }
+
+        static bool IsUsb(string description)
+        {
+            return description != null && description.IndexOf("USB", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // 교체를 찾아 적용한다. 바뀐 게 없으면 null. 호출은 몇 초마다 해도 가볍다.
+        public static Change Check(Settings s)
+        {
+            if (!s.Configured) return null;
+            List<NetworkInterface> nics = new List<NetworkInterface>();      // 후보가 될 수 있는 실제(물리) 어댑터
+            List<string> present = new List<string>();                        // 가상 어댑터(TAP 등)를 포함한 모든 MAC
+            try
+            {
+                foreach (NetworkInterface n in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    string m = Store.MacOf(n).ToUpperInvariant();
+                    if (m.Length > 0) present.Add(m);
+                    if (IsPhysical(n)) nics.Add(n);
+                }
+            }
+            catch { return null; }
+
+            Change result = null;
+            bool dirty = false;
+            foreach (FreeEntry e in new List<FreeEntry>(s.FreeAdapters))
+            {
+                if (string.IsNullOrEmpty(e.Mac) || present.Contains(e.Mac.ToUpperInvariant())) continue;   // 아직 그대로 있음
+                string kind = KindOfEntry(e);
+                List<NetworkInterface> cand = new List<NetworkInterface>();
+                foreach (NetworkInterface n in nics)
+                {
+                    string mac = Store.MacOf(n).ToUpperInvariant();
+                    if (KindOfNic(n) != kind) continue;
+                    if (s.IsFree(n.Name, mac, n.Description)) continue;                       // 이미 무료로 등록된 것
+                    if (s.KnownSeeded && s.KnownMacs.Contains(mac)) continue;                  // 전에 본 적 있는 어댑터
+                    cand.Add(n);
+                }
+                if (cand.Count > 1)    // USB 여부가 같은 것만, 그래도 여럿이면 연결된 것만
+                {
+                    bool usb = IsUsb(e.Description);
+                    cand = cand.FindAll(delegate(NetworkInterface n) { return IsUsb(n.Description) == usb; });
+                }
+                if (cand.Count > 1)
+                    cand = cand.FindAll(delegate(NetworkInterface n) { return n.OperationalStatus == OperationalStatus.Up; });
+                if (cand.Count != 1) continue;             // 애매하면 추측하지 않는다
+
+                NetworkInterface nn = cand[0];
+                Change c = new Change();
+                c.OldName = e.Name; c.OldDescription = e.Description;
+                c.NewName = nn.Name; c.NewMac = Store.MacOf(nn); c.NewDescription = nn.Description;
+                e.Name = c.NewName; e.Mac = c.NewMac; e.Description = c.NewDescription; e.Kind = kind;
+                ApplyToRouting(c);
+                if (result == null) result = c;
+                dirty = true;
+            }
+
+            // 설정은 이미 새 어댑터로 바뀌었는데(직접 바꿨거나 위에서 교체됨) 기본 인터페이스 고정만 사라진 어댑터를
+            // 가리키고 있으면, 같은 종류의 무료 어댑터가 정확히 하나일 때 그쪽으로 옮긴다
+            if (result == null)
+            {
+                Change p = RepointDefault(s, nics);
+                if (p != null) result = p;
+            }
+
+            // 지금 보이는 어댑터를 "이미 본 것"으로 기록 (처음이면 현재 목록으로 시작)
+            foreach (string m in present)
+                if (!s.KnownMacs.Contains(m)) { s.KnownMacs.Add(m); dirty = true; }
+            if (!s.KnownSeeded) { s.KnownSeeded = true; dirty = true; }
+            if (dirty) s.Save();
+            if (result != null) Log("어댑터 교체 감지: '" + result.OldName + "' -> '" + result.NewName + "' (자동 반영"
+                + (result.DefaultUpdated ? ", 기본 인터페이스 고정 갱신" : "") + (result.RulesRenamed > 0 ? ", 규칙 " + result.RulesRenamed + "건 이름 갱신" : "") + ")");
+            return result;
+        }
+
+        static Change RepointDefault(Settings s, List<NetworkInterface> nics)
+        {
+            try
+            {
+                string dp = Path.Combine(Store.Dir, "WifiRoute.default.json");
+                if (!File.Exists(dp)) return null;
+                Dictionary<string, object> d = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(dp)) as Dictionary<string, object>;
+                if (d == null || !d.ContainsKey("InterfaceAlias")) return null;
+                string alias = Convert.ToString(d["InterfaceAlias"]);
+                string desc = d.ContainsKey("InterfaceDescription") && d["InterfaceDescription"] != null ? Convert.ToString(d["InterfaceDescription"]) : "";
+                foreach (NetworkInterface n in nics)    // 고정된 어댑터가 아직 있으면 할 일 없음
+                    if (string.Equals(n.Name, alias, StringComparison.OrdinalIgnoreCase) ||
+                        (desc.Length > 0 && (n.Description ?? "").IndexOf(desc, StringComparison.OrdinalIgnoreCase) >= 0)) return null;
+
+                FreeEntry probe = new FreeEntry(); probe.Name = alias; probe.Description = desc;
+                string kind = KindOfEntry(probe);
+                NetworkInterface only = null; int count = 0;
+                foreach (NetworkInterface n in nics)
+                    if (KindOfNic(n) == kind && s.IsFree(n.Name, Store.MacOf(n), n.Description)) { only = n; count++; }
+                if (count != 1) return null;
+
+                Change c = new Change();
+                c.OldName = alias; c.OldDescription = desc;
+                c.NewName = only.Name; c.NewMac = Store.MacOf(only); c.NewDescription = only.Description;
+                ApplyToRouting(c);
+                return c.DefaultUpdated ? c : null;
+            }
+            catch { return null; }
+        }
+
+        // default.json(기본 인터페이스 고정)과 규칙(config.json)에서 옛 어댑터를 새 어댑터로 바꾼다
+        static void ApplyToRouting(Change c)
+        {
+            JavaScriptSerializer js = new JavaScriptSerializer();
+            try
+            {
+                string dp = Path.Combine(Store.Dir, "WifiRoute.default.json");
+                if (File.Exists(dp))
+                {
+                    Dictionary<string, object> d = js.DeserializeObject(File.ReadAllText(dp)) as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        string alias = d.ContainsKey("InterfaceAlias") ? Convert.ToString(d["InterfaceAlias"]) : "";
+                        string desc = d.ContainsKey("InterfaceDescription") && d["InterfaceDescription"] != null ? Convert.ToString(d["InterfaceDescription"]) : "";
+                        bool byName = string.Equals(alias, c.OldName, StringComparison.OrdinalIgnoreCase);
+                        bool byDesc = desc.Length > 0 && (c.OldDescription ?? "").IndexOf(desc, StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (byName || byDesc)
+                        {
+                            d["InterfaceAlias"] = c.NewName; d["InterfaceDescription"] = c.NewDescription;
+                            File.WriteAllText(dp, js.Serialize(d));
+                            c.DefaultUpdated = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                string cp = Path.Combine(Store.Dir, "WifiRoute.config.json");
+                if (File.Exists(cp) && !string.Equals(c.OldName, c.NewName, StringComparison.OrdinalIgnoreCase))
+                {
+                    object[] arr = js.DeserializeObject(File.ReadAllText(cp)) as object[];
+                    if (arr != null)
+                    {
+                        foreach (object o in arr)
+                        {
+                            Dictionary<string, object> d = o as Dictionary<string, object>;
+                            if (d == null || !d.ContainsKey("InterfaceAlias")) continue;
+                            object[] list = d["InterfaceAlias"] as object[];
+                            bool hit = false;
+                            if (list != null)
+                            {
+                                for (int i = 0; i < list.Length; i++)
+                                    if (string.Equals(Convert.ToString(list[i]), c.OldName, StringComparison.OrdinalIgnoreCase)) { list[i] = c.NewName; hit = true; }
+                            }
+                            else if (string.Equals(Convert.ToString(d["InterfaceAlias"]), c.OldName, StringComparison.OrdinalIgnoreCase)) { d["InterfaceAlias"] = c.NewName; hit = true; }
+                            if (hit) c.RulesRenamed++;
+                        }
+                        if (c.RulesRenamed > 0) File.WriteAllText(cp, js.Serialize(arr));
+                    }
+                }
+            }
+            catch { }
+        }
+
+        static void Log(string msg)
+        {
+            try { File.AppendAllText(Path.Combine(Store.Dir, "WifiRoute.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + msg + Environment.NewLine); }
+            catch { }
+        }
     }
 
     // ── 어댑터별 송수신 속도 샘플러 ─────────────────────────────
