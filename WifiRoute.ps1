@@ -27,6 +27,8 @@ param(
     [int]$Metric = 1,
     [string]$RemoveTarget,
     [string]$SetDefault,
+    [string]$MoveAllTo,
+    [string]$SetRuleInterface,
     [switch]$ClearDefault,
     [string]$Dns,
     [switch]$FirstOnly
@@ -56,6 +58,8 @@ function Get-ReinvokeArgs {
     if ($PSBoundParameters.ContainsKey('Metric')) { $parts += "-Metric $Metric" }
     if ($RemoveTarget) { $parts += "-RemoveTarget `"$RemoveTarget`"" }
     if ($SetDefault) { $parts += "-SetDefault `"$SetDefault`"" }
+    if ($MoveAllTo) { $parts += "-MoveAllTo `"$MoveAllTo`"" }
+    if ($SetRuleInterface) { $parts += "-SetRuleInterface `"$SetRuleInterface`"" }
     if ($ClearDefault) { $parts += '-ClearDefault' }
     if ($Dns) { $parts += "-Dns `"$Dns`"" }
     if ($FirstOnly) { $parts += '-FirstOnly' }
@@ -606,6 +610,40 @@ if ($AddTarget) {
     exit
 }
 if ($RemoveTarget) { Remove-RouteEntry -TargetIn $RemoveTarget; exit }
+if ($SetRuleInterface) {
+    # 규칙 하나(목적지)의 인터페이스만 -Interface 로 교체하고 바로 동기화한다
+    $names = @($Interface -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($names.Count -eq 0) { Write-Host "-Interface 가 필요합니다." -ForegroundColor Red; exit }
+    foreach ($n in $names) {
+        if (-not (Get-NetAdapter -Name $n -ErrorAction SilentlyContinue)) {
+            Write-Host "인터페이스 '$n'를 찾을 수 없습니다." -ForegroundColor Red; exit
+        }
+    }
+    $cfg = @(Get-Config)
+    $wanted = @($SetRuleInterface -split '\|' | ForEach-Object { $_.Trim() } | Where-Object { $_ })   # '|' 로 여러 규칙 지정
+    $hit = @($cfg | Where-Object { $wanted -contains $_.Target })
+    if ($hit.Count -eq 0) { Write-Host "규칙 '$SetRuleInterface'를 찾을 수 없습니다." -ForegroundColor Red; exit }
+    foreach ($c in $hit) { $c.InterfaceAlias = if ($names.Count -eq 1) { $names[0] } else { $names } }
+    Save-Config -ConfigList $cfg
+    Write-Log "규칙 '$SetRuleInterface' 인터페이스 변경: $($names -join ' / ')"
+    Sync-AllRoutes
+    Write-Host "규칙 '$SetRuleInterface' -> $($names -join ' / ') 변경 완료" -ForegroundColor Green
+    exit
+}
+if ($MoveAllTo) {
+    # 저장된 모든 규칙의 인터페이스를 지정한 하나로 일괄 교체하고 바로 동기화한다
+    $MoveAllTo = $MoveAllTo.Trim()
+    if (-not (Get-NetAdapter -Name $MoveAllTo -ErrorAction SilentlyContinue)) {
+        Write-Host "인터페이스 '$MoveAllTo'를 찾을 수 없습니다." -ForegroundColor Red; exit
+    }
+    $cfg = @(Get-Config)
+    foreach ($c in $cfg) { $c.InterfaceAlias = $MoveAllTo }
+    Save-Config -ConfigList $cfg
+    Write-Log "모든 규칙($($cfg.Count)개)을 '$MoveAllTo'로 일괄 변경"
+    Sync-AllRoutes
+    Write-Host "규칙 $($cfg.Count)개를 '$MoveAllTo'로 일괄 변경 완료" -ForegroundColor Green
+    exit
+}
 if ($SetDefault) {
     Save-DefaultPreference -Pref ([PSCustomObject]@{ InterfaceAlias = $SetDefault; DefaultMetric = 10; OtherMetric = 50 })
     Set-DefaultInterfacePreference

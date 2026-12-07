@@ -690,10 +690,14 @@ namespace NetMonitor
             AddBtn(top, "새로고침", 80, delegate { RefreshRules(); });
             AddBtn(top, "기본 인터페이스 고정", 150, OnSetDefault);
             AddBtn(top, "고정 해제", 80, delegate { RunTool("-ClearDefault"); });
+            AddBtn(top, "선택 규칙 인터페이스 변경", 170, OnChangeRule);
+            AddBtn(top, "전체 규칙 일괄 이동", 140, OnMoveAll);
+            gridRules.CellDoubleClick += delegate (object s, DataGridViewCellEventArgs ev) { if (ev.RowIndex >= 0) OnChangeRule(s, EventArgs.Empty); };
             AddBtn(top, "자동 동기화 설치", 120, delegate { RunTool("-InstallTask"); });
             AddBtn(top, "제거", 60, delegate { RunTool("-UninstallTask"); });
 
             foreach (string c in new string[] { "목적지", "IP", "인터페이스(우선순위)", "메트릭", "DNS", "실제 경로" }) gridRules.Columns.Add(c, c);
+            gridRules.MultiSelect = true;   // Ctrl/Shift 클릭으로 여러 규칙 선택
             gridRules.Columns[4].FillWeight = 55;
             gridRules.Columns[3].FillWeight = 40;
             lblInfo.Dock = DockStyle.Bottom; lblInfo.Height = 48; lblInfo.Padding = new Padding(6, 6, 0, 0);
@@ -736,6 +740,7 @@ namespace NetMonitor
                             foreach (string ip in r.Ips) map[ip] = r.Target;     // 연결 탭 '적용 규칙' 열용
                         }
                         ruleByIp = map;
+                        lblInfo.ForeColor = SystemColors.ControlText;
                         lblInfo.Text = (def != null ? "기본 인터페이스 고정: " + def : "기본 인터페이스 고정: 없음 (Windows 자동)")
                             + "\r\n자동 동기화: " + task;
                     });
@@ -757,9 +762,13 @@ namespace NetMonitor
         }
 
         // WifiRoute.ps1 실행(UAC 대기 포함)은 백그라운드에서
-        void RunTool(string args)
+        void RunTool(string args) { RunTool(args, "처리 중... (관리자 권한 확인 창이 뜨면 승인해 주세요)"); }
+
+        void RunTool(string args, string busyMsg)
         {
             SetBusy(true);
+            lblInfo.ForeColor = Color.DarkOrange;
+            lblInfo.Text = busyMsg;   // 작업이 끝나면 RefreshRules()가 원래 상태 문구로 덮어쓴다
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try { Store.RunRouteTool(args); } catch { }
@@ -790,6 +799,37 @@ namespace NetMonitor
             if (MessageBox.Show(this, "'" + t + "' 규칙을 삭제할까요?", "삭제 확인", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question) != DialogResult.Yes) return;
             RunTool("-RemoveTarget \"" + t + "\"");
+        }
+
+        // 선택한 규칙 하나의 인터페이스를 바꾼다 (행 더블클릭 또는 버튼)
+        void OnChangeRule(object s, EventArgs e)
+        {
+            if (gridRules.SelectedRows.Count == 0 && gridRules.CurrentRow != null) gridRules.CurrentRow.Selected = true;
+            if (gridRules.SelectedRows.Count == 0) return;
+            List<string> targets = new List<string>();
+            foreach (DataGridViewRow row in gridRules.SelectedRows) targets.Add(Convert.ToString(row.Cells[0].Value));
+            string title = targets.Count == 1 ? "'" + targets[0] + "' 규칙의 인터페이스" : "선택한 규칙 " + targets.Count + "개의 인터페이스";
+            using (RuleDialog d = new RuleDialog(title, true, true))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                RunTool("-SetRuleInterface \"" + string.Join("|", targets.ToArray()) + "\" -Interface \"" + d.Interfaces[0] + "\"",
+                    "규칙 " + targets.Count + "개를 '" + d.Interfaces[0] + "'(으)로 변경 중... (관리자 권한 확인 창이 뜨면 승인해 주세요)");
+            }
+        }
+
+        // 저장된 모든 규칙의 인터페이스를 선택한 하나로 한 번에 교체 (예: 유선 이더넷 3 연결 시)
+        void OnMoveAll(object s, EventArgs e)
+        {
+            using (RuleDialog d = new RuleDialog("모든 규칙을 보낼 인터페이스", true, true))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                string target = d.Interfaces[0];
+                if (MessageBox.Show(this, "저장된 모든 규칙(" + gridRules.Rows.Count + "개)의 인터페이스를\r\n'" + target +
+                    "'(으)로 바꿀까요?\r\n(기존 인터페이스 우선순위는 사라집니다)", "일괄 이동 확인",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                RunTool("-MoveAllTo \"" + target + "\"",
+                    "모든 규칙을 '" + target + "'(으)로 변경 중... (관리자 권한 확인 창이 뜨면 승인해 주세요)");
+            }
         }
 
         void OnSetDefault(object s, EventArgs e)
