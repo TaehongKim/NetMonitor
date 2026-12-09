@@ -525,7 +525,7 @@ namespace NetMonitor
         {
             if (!Visible) return;
             legend.BeginUpdate(); legend.Items.Clear();
-            List<string> names = new List<string>(mon.Items.Keys); names.Sort();
+            List<string> names = new List<string>(mon.Items.Keys); names.Sort(); names.Reverse();   // 내림차순: 가상 어댑터(VMware, vEthernet 등)가 아래로
             foreach (string name in names)
             {
                 Series s = mon.Items[name];
