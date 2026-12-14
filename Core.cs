@@ -300,6 +300,43 @@ namespace NetMonitor
             return map;
         }
 
+        // 규칙 내보내기: 현재 규칙 파일을 그대로 복사한다 (관리자 권한 불필요). 규칙 개수를 돌려주고, 실패하면 -1 + err.
+        public static int ExportRules(string path, out string err)
+        {
+            err = null;
+            int count = ValidateRulesFile(ConfigPath, out err);
+            if (count < 0) return -1;
+            if (count == 0) { err = "내보낼 규칙이 없습니다."; return -1; }
+            try { File.Copy(ConfigPath, path, true); }
+            catch (Exception ex) { err = ex.Message; return -1; }
+            return count;
+        }
+
+        // 불러올 파일 검사: JSON 배열이고 각 항목에 Target이 있어야 한다. 규칙 개수를 돌려주고, 잘못됐으면 -1 + err.
+        public static int ValidateRulesFile(string path, out string err)
+        {
+            err = null;
+            try
+            {
+                if (!File.Exists(path)) { err = "파일이 없습니다."; return -1; }
+                string raw = File.ReadAllText(path);
+                if (raw.Trim().Length == 0) return 0;
+                object[] arr = new JavaScriptSerializer().DeserializeObject(raw) as object[];
+                if (arr == null) { err = "규칙 파일 형식이 아닙니다 (JSON 배열이 필요합니다)."; return -1; }
+                int n = 0;
+                foreach (object o in arr)
+                {
+                    Dictionary<string, object> d = o as Dictionary<string, object>;
+                    object t;
+                    if (d == null || !d.TryGetValue("Target", out t) || t == null || t.ToString().Trim().Length == 0)
+                    { err = "Target이 없는 항목이 있습니다."; return -1; }
+                    n++;
+                }
+                return n;
+            }
+            catch (Exception ex) { err = "읽을 수 없습니다: " + ex.Message; return -1; }
+        }
+
         // WifiRoute.ps1 실행 (스크립트가 필요 시 UAC로 스스로 승격)
         public static void RunRouteTool(string args)
         {

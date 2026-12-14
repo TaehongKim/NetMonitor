@@ -15,6 +15,7 @@ namespace NetMonitor
     public class GraphPanel : Panel
     {
         readonly ThroughputMonitor mon;
+        public readonly HashSet<string> Hidden = new HashSet<string>();   // 그래프에서 숨길 어댑터 이름 (기본: 전부 표시)
 
         public GraphPanel(ThroughputMonitor monitor)
         {
@@ -34,8 +35,10 @@ namespace NetMonitor
             if (w < 20 || h < 20) return;
 
             double max = 10 * 1024;
-            foreach (Series s in mon.Items.Values)
+            foreach (KeyValuePair<string, Series> kv in mon.Items)
             {
+                if (Hidden.Contains(kv.Key)) continue;   // 숨긴 어댑터는 세로 눈금 계산에서도 제외
+                Series s = kv.Value;
                 foreach (double v in s.Rx) if (v > max) max = v;
                 foreach (double v in s.Tx) if (v > max) max = v;
             }
@@ -51,8 +54,10 @@ namespace NetMonitor
                 }
             }
             float step = w / (float)(ThroughputMonitor.MaxPoints - 1);
-            foreach (Series s in mon.Items.Values)
+            foreach (KeyValuePair<string, Series> kv in mon.Items)
             {
+                if (Hidden.Contains(kv.Key)) continue;
+                Series s = kv.Value;
                 int n = s.Rx.Count;
                 if (n < 2) continue;
                 for (int k = 0; k < 2; k++)
@@ -515,15 +520,30 @@ namespace NetMonitor
             legend.Columns.Add("어댑터", 120); legend.Columns.Add("네트워크(SSID)", 140);
             legend.Columns.Add("↓ 수신", 100); legend.Columns.Add("↑ 송신", 100);
             legend.Columns.Add("누적 수신", 110); legend.Columns.Add("누적 송신", 110); legend.Columns.Add("설명", 300);
-            Label note = new Label { Dock = DockStyle.Top, Height = 22, Text = "  실선 = 수신(↓), 점선 = 송신(↑) · 최근 60초" };
+            legend.CheckBoxes = true;   // 체크한 어댑터만 그래프에 그린다
+            legend.ItemChecked += delegate (object s, ItemCheckedEventArgs ev)
+            {
+                if (rebuildingLegend) return;   // 1초마다 표를 다시 만들 때 생기는 이벤트는 무시
+                if (ev.Item.Checked) graph.Hidden.Remove(ev.Item.Text); else graph.Hidden.Add(ev.Item.Text);
+                graph.Invalidate();
+            };
+            Panel bar = new Panel { Dock = DockStyle.Top, Height = 28 };
+            Label note = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+                Text = "  실선 = 수신(↓), 점선 = 송신(↑) · 최근 60초 · 표에서 체크한 어댑터만 그래프에 표시" };
+            Button hideAll = new Button { Text = "모두 숨김", Dock = DockStyle.Right, Width = 80 };
+            Button showAll = new Button { Text = "모두 표시", Dock = DockStyle.Right, Width = 80 };
+            hideAll.Click += delegate { foreach (string n in new List<string>(mon.Items.Keys)) graph.Hidden.Add(n); RefreshThroughput(); };
+            showAll.Click += delegate { graph.Hidden.Clear(); RefreshThroughput(); };
+            bar.Controls.Add(note); bar.Controls.Add(hideAll); bar.Controls.Add(showAll);
             graph.Dock = DockStyle.Fill;
-            tabGraph.Controls.Add(graph); tabGraph.Controls.Add(note); tabGraph.Controls.Add(legend);
+            tabGraph.Controls.Add(graph); tabGraph.Controls.Add(bar); tabGraph.Controls.Add(legend);
         }
 
         // TrayApp의 1초 타이머가 샘플링 후 호출
         public void RefreshThroughput()
         {
             if (!Visible) return;
+            rebuildingLegend = true;
             legend.BeginUpdate(); legend.Items.Clear();
             List<string> names = new List<string>(mon.Items.Keys); names.Sort(); names.Reverse();   // 내림차순: 가상 어댑터(VMware, vEthernet 등)가 아래로
             foreach (string name in names)
@@ -531,6 +551,7 @@ namespace NetMonitor
                 Series s = mon.Items[name];
                 if (!s.Active || s.Rx.Count == 0) continue;
                 ListViewItem it = new ListViewItem(name);
+                it.Checked = !graph.Hidden.Contains(name);
                 it.ForeColor = s.Color;
                 it.SubItems.Add(s.Ssid ?? (s.Wireless ? "-" : "유선"));      // 접속 중인 Wi-Fi 이름
                 it.SubItems.Add(Store.FormatRate(s.Rx[s.Rx.Count - 1]));
@@ -541,8 +562,10 @@ namespace NetMonitor
                 legend.Items.Add(it);
             }
             legend.EndUpdate();
+            rebuildingLegend = false;
             if (tabs.SelectedTab == tabGraph) graph.Invalidate();
         }
+        bool rebuildingLegend;
 
         // ── 설정 탭: 무료/유료 어댑터 ──
         readonly ListView lvAdapters = new ListView();
@@ -683,7 +706,8 @@ namespace NetMonitor
         // ── 라우팅 규칙 탭 ──
         void BuildRulesTab()
         {
-            FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, Padding = new Padding(4, 4, 0, 0) };
+            FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, Padding = new Padding(4, 4, 0, 0),
+                WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };   // 버튼이 많아 창이 좁으면 다음 줄로
             AddBtn(top, "규칙 추가", 90, OnAdd);
             AddBtn(top, "선택 삭제", 90, OnDelete);
             AddBtn(top, "지금 동기화", 100, delegate { RunTool("-Sync"); });
@@ -692,9 +716,15 @@ namespace NetMonitor
             AddBtn(top, "고정 해제", 80, delegate { RunTool("-ClearDefault"); });
             AddBtn(top, "선택 규칙 인터페이스 변경", 170, OnChangeRule);
             AddBtn(top, "전체 규칙 일괄 이동", 140, OnMoveAll);
+            AddBtn(top, "규칙 내보내기", 110, OnExportRules);
+            AddBtn(top, "규칙 불러오기", 110, OnImportRules);
             gridRules.CellDoubleClick += delegate (object s, DataGridViewCellEventArgs ev) { if (ev.RowIndex >= 0) OnChangeRule(s, EventArgs.Empty); };
-            AddBtn(top, "자동 동기화 설치", 120, delegate { RunTool("-InstallTask"); });
-            AddBtn(top, "제거", 60, delegate { RunTool("-UninstallTask"); });
+            tip.SetToolTip(AddBtn(top, "자동 동기화 설치", 120, delegate { RunTool("-InstallTask"); }),
+                "2분마다, 그리고 로그온·부팅 때마다 규칙을 자동으로 다시 적용하는 예약 작업을 등록합니다.\r\n" +
+                "도메인 IP가 바뀌거나 다른 Wi-Fi로 옮겨 게이트웨이가 바뀌거나 어댑터가 재연결돼도 라우트가 맞춰집니다.\r\n" +
+                "설치하지 않으면 규칙 추가·'지금 동기화'를 누를 때만 갱신됩니다. (관리자 권한 확인 1회)");
+            tip.SetToolTip(AddBtn(top, "제거", 60, delegate { RunTool("-UninstallTask"); }),
+                "자동 동기화 예약 작업만 삭제합니다. 규칙과 이미 만들어진 라우트는 그대로 남습니다.");
 
             foreach (string c in new string[] { "목적지", "IP", "인터페이스(우선순위)", "메트릭", "DNS", "실제 경로" }) gridRules.Columns.Add(c, c);
             gridRules.MultiSelect = true;   // Ctrl/Shift 클릭으로 여러 규칙 선택
@@ -704,10 +734,13 @@ namespace NetMonitor
             tabRules.Controls.Add(gridRules); tabRules.Controls.Add(top); tabRules.Controls.Add(lblInfo);
         }
 
-        void AddBtn(FlowLayoutPanel p, string text, int w, EventHandler h)
+        readonly ToolTip tip = new ToolTip { AutoPopDelay = 30000, InitialDelay = 400 };
+
+        Button AddBtn(FlowLayoutPanel p, string text, int w, EventHandler h)
         {
             Button b = new Button { Text = text, Width = w, Height = 26 };
             b.Click += h; ruleButtons.Add(b); p.Controls.Add(b);
+            return b;
         }
 
         void SetBusy(bool busy)
@@ -799,6 +832,42 @@ namespace NetMonitor
             if (MessageBox.Show(this, "'" + t + "' 규칙을 삭제할까요?", "삭제 확인", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question) != DialogResult.Yes) return;
             RunTool("-RemoveTarget \"" + t + "\"");
+        }
+
+        // 규칙을 JSON 파일로 저장 (다른 PC로 옮기거나 백업용)
+        void OnExportRules(object s, EventArgs e)
+        {
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "규칙 내보내기";
+                dlg.Filter = "NetMonitor 규칙 (*.json)|*.json";
+                dlg.FileName = "NetMonitor-rules-" + DateTime.Now.ToString("yyyyMMdd") + ".json";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                string err;
+                int n = Store.ExportRules(dlg.FileName, out err);
+                if (n < 0) MessageBox.Show(this, err, "내보내기 실패", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                else MessageBox.Show(this, "규칙 " + n + "개를 내보냈습니다.\r\n" + dlg.FileName, "내보내기 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        // 내보낸 규칙 파일 불러오기: 예=병합(같은 목적지는 덮어씀), 아니오=전체 바꾸기(파일에 없는 기존 규칙은 삭제)
+        void OnImportRules(object s, EventArgs e)
+        {
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Title = "규칙 불러오기";
+                dlg.Filter = "NetMonitor 규칙 (*.json)|*.json|모든 파일 (*.*)|*.*";
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                string err;
+                int n = Store.ValidateRulesFile(dlg.FileName, out err);
+                if (n < 0) { MessageBox.Show(this, err, "불러오기 실패", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                if (n == 0) { MessageBox.Show(this, "파일에 규칙이 없습니다.", "불러오기", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+                DialogResult r = MessageBox.Show(this, "규칙 " + n + "개를 불러옵니다.\r\n\r\n[예] 병합: 같은 목적지는 덮어쓰고, 나머지 기존 규칙은 유지\r\n[아니오] 전체 바꾸기: 파일에 없는 기존 규칙은 삭제\r\n[취소] 중단",
+                    "불러오기 방식", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel) return;
+                RunTool("-ImportRules \"" + dlg.FileName + "\" -ImportMode " + (r == DialogResult.Yes ? "merge" : "replace"),
+                    "규칙 " + n + "개 불러오는 중... (관리자 권한 확인 창이 뜨면 승인해 주세요)");
+            }
         }
 
         // 선택한 규칙 하나의 인터페이스를 바꾼다 (행 더블클릭 또는 버튼)

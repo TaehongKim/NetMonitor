@@ -29,6 +29,8 @@ param(
     [string]$SetDefault,
     [string]$MoveAllTo,
     [string]$SetRuleInterface,
+    [string]$ImportRules,
+    [ValidateSet('merge', 'replace')][string]$ImportMode = 'merge',
     [switch]$ClearDefault,
     [string]$Dns,
     [switch]$FirstOnly
@@ -60,6 +62,7 @@ function Get-ReinvokeArgs {
     if ($SetDefault) { $parts += "-SetDefault `"$SetDefault`"" }
     if ($MoveAllTo) { $parts += "-MoveAllTo `"$MoveAllTo`"" }
     if ($SetRuleInterface) { $parts += "-SetRuleInterface `"$SetRuleInterface`"" }
+    if ($ImportRules) { $parts += "-ImportRules `"$ImportRules`" -ImportMode $ImportMode" }
     if ($ClearDefault) { $parts += '-ClearDefault' }
     if ($Dns) { $parts += "-Dns `"$Dns`"" }
     if ($FirstOnly) { $parts += '-FirstOnly' }
@@ -610,6 +613,46 @@ if ($AddTarget) {
     exit
 }
 if ($RemoveTarget) { Remove-RouteEntry -TargetIn $RemoveTarget; exit }
+if ($ImportRules) {
+    # 내보낸 규칙 파일을 불러온다. merge: 같은 목적지는 덮어쓰고 나머지는 유지 / replace: 파일에 없는 기존 규칙은 라우트까지 삭제
+    if (-not (Test-Path -LiteralPath $ImportRules)) { Write-Host "파일을 찾을 수 없습니다: $ImportRules" -ForegroundColor Red; exit }
+    try { $incoming = @(Get-Content -LiteralPath $ImportRules -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    catch { Write-Host "규칙 파일을 읽을 수 없습니다: $($_.Exception.Message)" -ForegroundColor Red; exit }
+
+    $byTarget = [ordered]@{}   # 같은 목적지가 여러 번 있으면 마지막 것이 이긴다
+    foreach ($e in $incoming) {
+        $t = ([string]$e.Target).Normalize([Text.NormalizationForm]::FormKC).Trim()
+        if (-not $t -or -not $e.InterfaceAlias) { continue }
+        $n = [PSCustomObject]@{ Target = $t; InterfaceAlias = $e.InterfaceAlias; Metric = $(if ($null -ne $e.Metric) { [int]$e.Metric } else { 1 }) }
+        if ($e.Dns) { $n | Add-Member -NotePropertyName Dns -NotePropertyValue ([string]$e.Dns) }
+        if ($null -ne $e.AllRecords) { $n | Add-Member -NotePropertyName AllRecords -NotePropertyValue ([bool]$e.AllRecords) }
+        $byTarget[$t] = $n
+    }
+    if ($byTarget.Count -eq 0) { Write-Host "불러올 규칙이 없습니다." -ForegroundColor Yellow; exit }
+
+    if ($ImportMode -eq 'replace') {
+        foreach ($old in @(Get-Config)) {
+            if (-not $byTarget.Contains([string]$old.Target)) { Remove-RouteEntry -TargetIn ([string]$old.Target) }
+        }
+    }
+    $cfg = @(Get-Config | Where-Object { -not $byTarget.Contains([string]$_.Target) })
+    $cfg += @($byTarget.Values)
+    Save-Config -ConfigList $cfg
+
+    # 이 PC에 없는 인터페이스 이름은 경고만 한다 (연결되면 동기화 때 적용, 규칙 탭에서 변경 가능)
+    $missing = @()
+    foreach ($e in $byTarget.Values) {
+        foreach ($a in @($e.InterfaceAlias)) {
+            if (-not (Get-NetAdapter -Name $a -ErrorAction SilentlyContinue) -and $missing -notcontains $a) { $missing += $a }
+        }
+    }
+    if ($missing.Count -gt 0) { Write-Host "이 PC에 없는 인터페이스: $($missing -join ', ') (규칙은 저장됨, 규칙 탭에서 변경하세요)" -ForegroundColor Yellow }
+
+    Write-Log "규칙 불러오기($ImportMode): $($byTarget.Count)개"
+    Sync-AllRoutes
+    Write-Host "규칙 $($byTarget.Count)개 불러오기 완료 ($ImportMode)" -ForegroundColor Green
+    exit
+}
 if ($SetRuleInterface) {
     # 규칙 하나(목적지)의 인터페이스만 -Interface 로 교체하고 바로 동기화한다
     $names = @($Interface -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
