@@ -1,0 +1,886 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Adapter": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어댑터"
+          }
+        }
+      }
+    },
+    "Address": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주소"
+          }
+        }
+      }
+    },
+    "Download": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "수신"
+          }
+        }
+      }
+    },
+    "Upload": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "송신"
+          }
+        }
+      }
+    },
+    "Coming soon": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "개발 중"
+          }
+        }
+      }
+    },
+    "Connections": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결"
+          }
+        }
+      }
+    },
+    "Graph": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그래프"
+          }
+        }
+      }
+    },
+    "Rules": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정"
+          }
+        }
+      }
+    },
+    "Open NetMonitor": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NetMonitor 열기"
+          }
+        }
+      }
+    },
+    "Quit NetMonitor": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NetMonitor 종료"
+          }
+        }
+      }
+    },
+    "Free adapters": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "무료 어댑터"
+          }
+        }
+      }
+    },
+    "Disconnected": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결 끊김"
+          }
+        }
+      }
+    },
+    "Not present, saved": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "없음, 저장됨"
+          }
+        }
+      }
+    },
+    "Paid threshold (KB/s)": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "유료 판정 기준 (KB/s)"
+          }
+        }
+      }
+    },
+    "Revert": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "되돌리기"
+          }
+        }
+      }
+    },
+    "Save": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장"
+          }
+        }
+      }
+    },
+    "Free adapters not configured": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "무료 어댑터 미설정"
+          }
+        }
+      }
+    },
+    "Normal": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "정상"
+          }
+        }
+      }
+    },
+    "Routing issue": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라우팅 경로 이상"
+          }
+        }
+      }
+    },
+    "Paid network in use": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "유료망 사용 중"
+          }
+        }
+      }
+    },
+    "All adapters": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 어댑터"
+          }
+        }
+      }
+    },
+    "Process": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프로세스"
+          }
+        }
+      }
+    },
+    "Local": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로컬 주소"
+          }
+        }
+      }
+    },
+    "Remote": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원격 주소"
+          }
+        }
+      }
+    },
+    "State": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "상태"
+          }
+        }
+      }
+    },
+    "Rule": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "적용 규칙"
+          }
+        }
+      }
+    },
+    "Open at login": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인 시 자동 시작"
+          }
+        }
+      }
+    },
+    "Login item requires approval": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인 항목 승인 필요"
+          }
+        }
+      }
+    },
+    "Could not change login item": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인 항목을 변경할 수 없습니다"
+          }
+        }
+      }
+    },
+    "Wi-Fi names require location access": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi 이름 표시에는 위치 권한이 필요합니다"
+          }
+        }
+      }
+    },
+    "Allow location access": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위치 권한 허용"
+          }
+        }
+      }
+    },
+    "Location access denied": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위치 권한이 거부되었습니다"
+          }
+        }
+      }
+    },
+    "Total received": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "누적 수신"
+          }
+        }
+      }
+    },
+    "Total sent": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "누적 송신"
+          }
+        }
+      }
+    },
+    "Helper unavailable": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "헬퍼에 연결할 수 없음"
+          }
+        }
+      }
+    },
+    "Check helper": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "헬퍼 상태 확인"
+          }
+        }
+      }
+    },
+    "Rules are drafts and do not change routes.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙은 편집용 초안이며 라우트를 변경하지 않습니다."
+          }
+        }
+      }
+    },
+    "Open rules": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙 열기"
+          }
+        }
+      }
+    },
+    "Save rules as": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙 다른 이름으로 저장"
+          }
+        }
+      }
+    },
+    "System DNS": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 DNS"
+          }
+        }
+      }
+    },
+    "Domain or IPv4": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도메인 또는 IPv4"
+          }
+        }
+      }
+    },
+    "DNS (optional)": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DNS (선택)"
+          }
+        }
+      }
+    },
+    "Lookup": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IP 조회"
+          }
+        }
+      }
+    },
+    "Select adapter": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어댑터 선택"
+          }
+        }
+      }
+    },
+    "First record only": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "첫 번째 IP만"
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추가"
+          }
+        }
+      }
+    },
+    "Delete selected": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택 삭제"
+          }
+        }
+      }
+    },
+    "Change selected": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택 변경"
+          }
+        }
+      }
+    },
+    "Saved draft; routes are unchanged.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "초안을 저장했습니다. 라우트는 변경되지 않았습니다."
+          }
+        }
+      }
+    },
+    "Add adapter": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어댑터 추가"
+          }
+        }
+      }
+    },
+    "Discard unsaved rule changes?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장하지 않은 규칙 변경을 버리시겠습니까?"
+          }
+        }
+      }
+    },
+    "Opening another file replaces the current draft.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 파일을 열면 현재 초안이 바뀝니다."
+          }
+        }
+      }
+    },
+    "Discard": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "버리기"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "취소"
+          }
+        }
+      }
+    },
+    "Preview routes": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "경로 미리보기"
+          }
+        }
+      }
+    },
+    "Route preview": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예상 경로"
+          }
+        }
+      }
+    },
+    "No managed state was supplied; removals cannot be determined.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "관리 상태가 없어 삭제 대상은 확인할 수 없습니다. 조회 시작 시점의 초안과 어댑터 상태를 기준으로 합니다."
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "닫기"
+          }
+        }
+      }
+    },
+    "No route changes planned.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예상 변경 사항이 없습니다."
+          }
+        }
+      }
+    },
+    "DNS lookup failed": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DNS 조회 실패"
+          }
+        }
+      }
+    },
+    "Main Wi-Fi": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메인 Wi-Fi"
+          }
+        }
+      }
+    },
+    "Set main Wi-Fi": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메인 Wi-Fi 지정"
+          }
+        }
+      }
+    },
+    "Restore service order": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원래 순서 복원"
+          }
+        }
+      }
+    },
+    "No main Wi-Fi pinned": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메인 Wi-Fi가 지정되지 않았습니다"
+          }
+        }
+      }
+    },
+    "Set main Wi-Fi?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메인 Wi-Fi를 지정하시겠습니까?"
+          }
+        }
+      }
+    },
+    "This changes the system network service order. The previous order is saved for restoration.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 네트워크 서비스 순서가 바뀝니다. 이전 순서는 복원을 위해 저장됩니다."
+          }
+        }
+      }
+    },
+    "Load helper rules": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "헬퍼 규칙 불러오기"
+          }
+        }
+      }
+    },
+    "Save to helper": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "헬퍼에 저장"
+          }
+        }
+      }
+    },
+    "Saving rules does not apply routes yet.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙 저장만 하며 아직 라우트를 적용하지 않습니다."
+          }
+        }
+      }
+    },
+    "Loaded helper rules.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "헬퍼 규칙을 불러왔습니다."
+          }
+        }
+      }
+    },
+    "Rules saved; routes are not yet applied.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙을 저장했습니다. 라우트는 아직 적용되지 않았습니다."
+          }
+        }
+      }
+    },
+    "Loading other rules replaces the current draft.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 규칙을 불러오면 현재 초안이 바뀝니다."
+          }
+        }
+      }
+    },
+    "Rules change routes only when synchronized.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "규칙을 동기화하면 라우트가 변경됩니다."
+          }
+        }
+      }
+    },
+    "Sync now": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금 동기화"
+          }
+        }
+      }
+    },
+    "Save rules before synchronizing.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동기화 전에 규칙을 저장하세요."
+          }
+        }
+      }
+    },
+    "Synchronizing routes…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라우트를 동기화하는 중…"
+          }
+        }
+      }
+    },
+    "Synchronization completed. Planned changes:": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동기화 완료. 계획된 변경 수:"
+          }
+        }
+      }
+    },
+    "Synchronization failed; some routes may have changed.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동기화에 실패했습니다. 일부 라우트가 변경되었을 수 있습니다."
+          }
+        }
+      }
+    },
+    "Matches": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "정상"
+          }
+        }
+      }
+    },
+    "Host route missing": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "호스트 경로 없음"
+          }
+        }
+      }
+    },
+    "Route mismatch": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "경로 불일치"
+          }
+        }
+      }
+    },
+    "Route lookup unavailable": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "경로 조회 실패"
+          }
+        }
+      }
+    },
+    "Demo mode": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데모 모드"
+          }
+        }
+      }
+    },
+    "Status unavailable": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "상태 확인 불가"
+          }
+        }
+      }
+    },
+    "System automatic": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 자동"
+          }
+        }
+      }
+    },
+    "Adapter not present": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어댑터 없음"
+          }
+        }
+      }
+    },
+    "Fallback adapters": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예비 어댑터 사용"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
