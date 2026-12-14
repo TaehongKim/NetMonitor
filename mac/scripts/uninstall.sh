@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SCRIPT="$ROOT/scripts/uninstall.sh"
+SCRIPT="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 PLIST="/Library/LaunchDaemons/com.netmonitor.helper.plist"
 HELPER="/Library/Application Support/NetMonitor/NetMonitorHelper"
 SERVICE="system/com.netmonitor.helper"
@@ -17,7 +16,7 @@ if [[ "${1:-}" == "--remove-helper" ]]; then
     fi
     if ! "$HELPER" --uninstall-check; then
         launchctl bootstrap system "$PLIST" || echo "Could not restart helper." >&2
-        echo "Restore the service order and clear managed routes before removal." >&2
+        echo "Restore the service order and delete all rules in the app before removal. (To update, just run install.sh again.)" >&2
         exit 1
     fi
     rm -f "$PLIST" "$HELPER" "/Library/Application Support/NetMonitor/client-requirement"

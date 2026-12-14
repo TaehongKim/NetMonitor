@@ -7,6 +7,8 @@ Wi-Fi 동글, 내장 무선랜, 이더넷, 테더링처럼 어댑터가 여러 �
 > **이 도구는 네트워크 어댑터가 2개 이상 연결된 Windows 환경에서 라우팅을 하기 위한 것입니다.**
 > 유선랜 + 무선랜, 무선랜 + 무선랜(내장 + USB 동글), 테더링 등 어댑터 종류는 상관없습니다. 어댑터가 하나뿐이면 보낼 곳을 고를 수 없으므로 모니터링 기능만 의미가 있습니다.
 
+> **macOS 버전(미리보기)** 도 있습니다. 메뉴 막대 앱으로, 아래 [macOS 버전](#macos-버전-미리보기)을 보세요.
+
 C# WinForms 단일 exe(약 44KB)이고, 윈도우에 기본 포함된 .NET Framework 4.x 위에서 돌아가므로 별도 런타임 설치가 필요 없습니다.
 
 ![트레이 아이콘 상태](docs/tray-states.png)
@@ -216,6 +218,53 @@ bin\NetMonitor.exe --tray                 # 트레이로 바로 시작 (창으�
 ## 스크린샷 다시 찍기
 
 `NetMonitor.exe --demo`로 실행하면 실제 연결·규칙 대신 예시 데이터를 보여주고 MAC 주소를 가립니다(설정은 저장되지 않음). 본 앱이 트레이에서 실행 중이어도 따로 뜹니다. 이 문서의 스크린샷도 이 모드로 찍었습니다.
+
+## macOS 버전 (미리보기)
+
+`mac/` 폴더의 Swift 메뉴 막대 앱입니다. 목적지별 라우팅(호스트 라우트)과 기본 인터페이스(서비스 순서) 고정은 root 권한 헬퍼(LaunchDaemon)가 하고, 앱은 서명 값이 등록된 그 빌드만 헬퍼에 접속할 수 있습니다.
+
+**요구 사항**: macOS 15 이상, Apple Silicon 또는 Intel(유니버설 빌드), 관리자 계정.
+
+### 설치 / 업데이트
+
+1. [Releases](../../releases)에서 `NetMonitor-mac-vX.Y.Z.zip`을 내려받아 풉니다.
+2. 풀린 `NetMonitor` 폴더에서 터미널을 열고 실행합니다.
+
+   ```bash
+   ./install.sh
+   ```
+
+   관리자 암호를 한 번 묻습니다. 앱은 `~/Applications/NetMonitor.app`에 설치되고, 헬퍼는 `/Library/Application Support/NetMonitor`에 설치됩니다. 내려받은 파일의 격리 표시(quarantine)는 스크립트가 지웁니다.
+
+**업데이트**도 새 zip을 풀고 `./install.sh`를 다시 실행하면 됩니다. 실행 중인 앱을 종료하고, 헬퍼와 앱을 함께 교체하며, 헬퍼에 새 앱의 서명 값을 등록합니다. 규칙, 서비스 순서 고정, 라우트는 그대로 유지됩니다.
+
+> 앱만 따로 바꿔 넣으면 안 됩니다. 헬퍼는 등록된 앱 빌드만 받아들이므로 앱만 바꾸면 헬퍼에 접속할 수 없습니다. 항상 `install.sh`로 교체하세요.
+
+### 제거
+
+1. 앱의 설정 탭에서 **Restore service order**를 누르고, 규칙 탭에서 규칙을 모두 삭제한 뒤 앱을 종료합니다.
+2. `./uninstall.sh`를 실행합니다. 관리 중인 라우트나 서비스 순서 고정이 남아 있으면 제거를 거부합니다.
+3. `rm -rf ~/Applications/NetMonitor.app`로 앱을 지웁니다.
+
+### 소스에서 빌드
+
+Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요합니다.
+
+```bash
+cd mac
+./scripts/install.sh      # 이 Mac에서 빌드 후 설치/업데이트
+./scripts/package.sh      # 배포용 build/NetMonitor-mac-vX.Y.Z.zip(유니버설) + SHA256SUMS-mac.txt 생성
+swift test                # 테스트 (Command Line Tools만 있으면 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer 지정)
+```
+
+버전은 `mac/Resources/Info.plist`의 `CFBundleShortVersionString`에서 올립니다.
+
+### macOS 버전의 한계
+
+- Apple 인증서 없이 ad-hoc 서명합니다. 그래서 Finder에서 열 때가 아니라 `install.sh`로 설치해야 합니다.
+- 라우팅은 IPv4만 다룹니다.
+- 라우트가 생기기 전에 이미 열려 있던 TCP 연결은 기존 경로를 계속 씁니다. 새 연결부터 규칙 경로로 갑니다.
+- `nmroute` 명령줄 도구는 서명 값이 등록된 앱이 아니므로 헬퍼에 접속할 수 없습니다.
 
 ## 한계
 
