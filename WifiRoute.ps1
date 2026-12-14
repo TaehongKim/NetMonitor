@@ -31,15 +31,52 @@ param(
     [string]$SetRuleInterface,
     [switch]$ClearDefault,
     [string]$Dns,
-    [switch]$FirstOnly
+    [switch]$FirstOnly,
+    [string]$DataDir          # 자동 동기화 작업이 보호된 사본으로 실행될 때, 규칙/설정 파일이 있는 설치 폴더
 )
 
 $ScriptDir   = Split-Path -Parent $PSCommandPath
-$ConfigPath  = Join-Path $ScriptDir 'WifiRoute.config.json'
-$DefaultPath = Join-Path $ScriptDir 'WifiRoute.default.json'
-$LogPath     = Join-Path $ScriptDir 'WifiRoute.log'
-$StatePath   = Join-Path $ScriptDir 'WifiRoute.state.json'   # 규칙별로 마지막에 만든 IP 목록 (사라진 IP 정리용)
+# 규칙/설정 파일은 사용자 폴더(앱이 읽고 쓴다)에 있고, 관리자 권한으로 쓰는 로그/상태 파일과
+# 자동 동기화용 스크립트 사본은 일반 사용자가 못 고치는 보호 폴더(%ProgramData%\NetMonitor)에 둔다.
+# (SYSTEM 작업이 사용자 쓰기 가능 폴더의 스크립트를 실행하면 권한 상승 통로가 된다.)
+$ProtectedDir = Join-Path $env:ProgramData 'NetMonitor'
+$DataBase    = if ($DataDir) { $DataDir } else { $ScriptDir }
+$ConfigPath  = Join-Path $DataBase 'WifiRoute.config.json'
+$DefaultPath = Join-Path $DataBase 'WifiRoute.default.json'
+$LogPath     = Join-Path $ProtectedDir 'WifiRoute.log'
+$StatePath   = Join-Path $ProtectedDir 'WifiRoute.state.json'   # 규칙별로 마지막에 만든 IP 목록 (사라진 IP 정리용)
 $TaskName    = 'WifiRouteSync'
+
+# ── 입력 검증 (UAC 승격 전에 한다) ───────────────────────────────
+# 값이 승격 재실행 명령줄에 그대로 들어가므로 따옴표/제어문자/끝의 역슬래시는 거부한다.
+foreach ($kv in @{ AddTarget = $AddTarget; Interface = $Interface; RemoveTarget = $RemoveTarget; SetDefault = $SetDefault
+                   MoveAllTo = $MoveAllTo; SetRuleInterface = $SetRuleInterface; Dns = $Dns; DataDir = $DataDir }.GetEnumerator()) {
+    $v = [string]$kv.Value
+    if ($v -and ($v -match '["\x00-\x1f]' -or $v.EndsWith('\'))) {
+        Write-Host "잘못된 문자가 들어 있어 거부합니다: -$($kv.Key)" -ForegroundColor Red
+        exit 1
+    }
+}
+if ($Dns) {
+    $dnsIp = $null
+    if (-not ([ipaddress]::TryParse($Dns.Trim(), [ref]$dnsIp)) -or $dnsIp.AddressFamily -ne 'InterNetwork') {
+        Write-Host "DNS 서버는 IPv4 주소여야 합니다: $Dns" -ForegroundColor Red
+        exit 1
+    }
+}
+if ($DataDir -and -not (Test-Path -LiteralPath $DataDir -PathType Container)) {
+    Write-Host "-DataDir 폴더가 없습니다: $DataDir" -ForegroundColor Red
+    exit 1
+}
+
+# 목적지: IP이거나, 공백/따옴표/셸 특수문자가 없는 호스트 이름
+$HostPattern = '^[^\s"''`$;&|<>\\/:@%^()\[\]{}*?=#!~,]{1,253}$'
+function Test-SafeTarget {
+    param([string]$Target)
+    if ([string]::IsNullOrWhiteSpace($Target)) { return $false }
+    if ($Target -as [ipaddress]) { return $true }
+    return ($Target -match $HostPattern -and -not $Target.StartsWith('.') -and -not $Target.EndsWith('.'))
+}
 
 # ── 관리자 권한 확인 및 자동 재실행 ─────────────────────────────
 function Test-Admin {
@@ -63,6 +100,7 @@ function Get-ReinvokeArgs {
     if ($ClearDefault) { $parts += '-ClearDefault' }
     if ($Dns) { $parts += "-Dns `"$Dns`"" }
     if ($FirstOnly) { $parts += '-FirstOnly' }
+    if ($DataDir) { $parts += "-DataDir `"$DataDir`"" }
     return ($parts -join ' ')
 }
 
@@ -78,10 +116,53 @@ if (-not (Test-Admin)) {
     exit
 }
 
+# ── 보호 폴더 (로그/상태/자동 동기화용 스크립트 사본) ─────────────────
+# 관리자·SYSTEM만 쓸 수 있고 일반 사용자는 읽기만 가능. 일반 사용자가 미리 만들어 둔 폴더나
+# 링크(정션)일 수 있으므로, 소유자가 관리자/SYSTEM이고 링크가 아닐 때만 믿고 아니면 지우고 다시 만든다.
+function Ensure-ProtectedDir {
+    $ok = $false
+    if (Test-Path -LiteralPath $ProtectedDir) {
+        $item = Get-Item -LiteralPath $ProtectedDir -Force
+        $owner = (Get-Acl -LiteralPath $ProtectedDir).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        $isLink = [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        $ok = $item.PSIsContainer -and -not $isLink -and ($owner -eq 'S-1-5-32-544' -or $owner -eq 'S-1-5-18')
+    }
+    if ($ok) { return }
+    if (Test-Path -LiteralPath $ProtectedDir) { & cmd.exe /c rmdir /s /q "`"$ProtectedDir`"" | Out-Null }
+    New-Item -ItemType Directory -Path $ProtectedDir -Force | Out-Null
+    & icacls.exe $ProtectedDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+}
+
+try {
+    Ensure-ProtectedDir
+    # 예전 버전이 설치 폴더에 두던 상태 파일을 한 번 옮긴다 (사라진 IP 정리 정보 유지)
+    $oldState = Join-Path $DataBase 'WifiRoute.state.json'
+    if ((Test-Path -LiteralPath $oldState) -and -not (Test-Path -LiteralPath $StatePath)) { Copy-Item -LiteralPath $oldState $StatePath -ErrorAction SilentlyContinue }
+    # 자동 동기화 작업을 이미 설치했다면, 새 버전 스크립트로 보호 사본도 갱신한다
+    $protScript = Join-Path $ProtectedDir 'WifiRoute.ps1'
+    if ((Test-Path -LiteralPath $protScript) -and ($PSCommandPath -ne $protScript) -and
+        ((Get-FileHash -LiteralPath $protScript).Hash -ne (Get-FileHash -LiteralPath $PSCommandPath).Hash)) {
+        Copy-Item -LiteralPath $PSCommandPath $protScript -Force
+    }
+}
+catch {
+    # 보호 폴더를 못 쓰면 로그/상태는 설치 폴더로 되돌린다 (동작은 계속)
+    Write-Host "보호 폴더 준비 실패, 설치 폴더를 사용합니다: $($_.Exception.Message)" -ForegroundColor Yellow
+    $LogPath = Join-Path $DataBase 'WifiRoute.log'; $StatePath = Join-Path $DataBase 'WifiRoute.state.json'
+}
+
 # ── 로그 ────────────────────────────────────────────────────
 function Write-Log {
     param([string]$Message)
     $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
+    # 로그가 1MB를 넘으면 뒤쪽 약 200KB만 남긴다
+    try {
+        $fi = Get-Item -LiteralPath $LogPath -ErrorAction SilentlyContinue
+        if ($fi -and $fi.Length -gt 1MB) {
+            $tail = @(Get-Content -LiteralPath $LogPath -Tail 2000 -Encoding UTF8)
+            Set-Content -LiteralPath $LogPath -Value $tail -Encoding UTF8
+        }
+    } catch { }
     Add-Content -Path $LogPath -Value $line -Encoding UTF8
     Write-Host $Message
 }
@@ -101,7 +182,11 @@ function Save-Config {
     param($ConfigList)
     # -AsArray는 PowerShell 7+ 전용이라 Windows PowerShell 5.1에서는 실패한다.
     # -InputObject로 배열을 통째로 넘기면 5.1에서도 항상 JSON 배열([...])로 직렬화된다.
-    ConvertTo-Json -InputObject @($ConfigList) -Depth 5 | Set-Content -Path $ConfigPath -Encoding UTF8
+    # 쓰는 도중 끊겨도 기존 파일이 깨지지 않게: 임시 파일에 쓰고 교체하며, 직전 내용은 .bak으로 남긴다
+    $tmp = "$ConfigPath.tmp"
+    ConvertTo-Json -InputObject @($ConfigList) -Depth 5 | Set-Content -Path $tmp -Encoding UTF8
+    if (Test-Path -LiteralPath $ConfigPath) { Copy-Item -LiteralPath $ConfigPath "$ConfigPath.bak" -Force }
+    Move-Item -LiteralPath $tmp $ConfigPath -Force
 }
 
 # ── 기본(디폴트) 인터페이스 고정 ─────────────────────────────
@@ -359,14 +444,24 @@ function Sync-AllRoutes {
         return
     }
     foreach ($entry in $cfg) {
+        # 설정 파일은 일반 사용자도 쓸 수 있으므로, 형식이 이상한 항목은 SYSTEM 권한으로 처리하지 않는다
+        if (-not (Test-SafeTarget ([string]$entry.Target))) {
+            Write-Log "건너뜀: 목적지 형식이 올바르지 않은 규칙 '$($entry.Target)'"
+            continue
+        }
         Set-RouteForEntry -Entry $entry
     }
 }
 
 # ── 작업 스케줄러 (자동 동기화) ──────────────────────────────
 function Install-AutoSync {
+    # SYSTEM으로 실행되므로 일반 사용자가 못 고치는 보호 폴더의 사본을 실행한다. 규칙 파일은 설치 폴더(-DataDir)에서 읽는다.
+    try { Ensure-ProtectedDir }
+    catch { Write-Host "보호 폴더 준비 실패: $($_.Exception.Message)" -ForegroundColor Red; return }
+    $protScript = Join-Path $ProtectedDir 'WifiRoute.ps1'
+    if ($PSCommandPath -ne $protScript) { Copy-Item -LiteralPath $PSCommandPath $protScript -Force }
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-        -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Sync"
+        -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$protScript`" -Sync -DataDir `"$DataBase`""
 
     $triggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date) `
         -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Days 3650)
@@ -398,6 +493,8 @@ function Install-AutoSync {
 
 function Uninstall-AutoSync {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    # 작업이 사라졌으니 보호 폴더의 스크립트 사본도 지운다 (로그/상태는 남김)
+    Remove-Item -LiteralPath (Join-Path $ProtectedDir 'WifiRoute.ps1') -Force -ErrorAction SilentlyContinue
     if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
         Write-Host "자동 동기화 작업 제거 완료: '$TaskName'" -ForegroundColor Green
     }
@@ -605,6 +702,7 @@ if ($AddTarget) {
     # 전각 문자(１９２．１６８．０．１)·마침표(。)·보이지 않는 공백은 반각으로 바꿔서 IP/도메인으로 인식되게 한다
     $AddTarget = $AddTarget.Normalize([Text.NormalizationForm]::FormKC).Replace([string][char]0x3002, '.')
     foreach ($t in @($AddTarget -split ',' | ForEach-Object { ($_ -replace '[​-‍﻿]', '').Trim() } | Where-Object { $_ })) {
+        if (-not (Test-SafeTarget $t)) { Write-Host "목적지 형식이 올바르지 않아 건너뜁니다: $t" -ForegroundColor Red; continue }
         Add-RouteEntry -TargetIn $t -InterfaceIn $Interface -MetricIn $Metric -DnsIn $Dns -AllRecordsIn (-not $FirstOnly)
     }
     exit

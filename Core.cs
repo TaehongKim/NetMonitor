@@ -179,6 +179,43 @@ namespace NetMonitor
         static string ConfigPath { get { return Path.Combine(Dir, "WifiRoute.config.json"); } }
         static string DefaultPath { get { return Path.Combine(Dir, "WifiRoute.default.json"); } }
 
+        // 오류 기록: 예외를 삼키던 곳에서 최소한 흔적은 남긴다 (NetMonitor.log, 256KB 넘으면 새로 시작)
+        public static void LogError(string what, Exception ex)
+        {
+            try
+            {
+                string path = Path.Combine(Dir, "NetMonitor.log");
+                FileInfo fi = new FileInfo(path);
+                if (fi.Exists && fi.Length > 256 * 1024) File.Delete(path);
+                File.AppendAllText(path, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + what + ": " + ex.Message + "\r\n");
+            }
+            catch { }
+        }
+
+        // 임시 파일에 쓴 뒤 교체해서, 쓰는 도중 끊겨도 기존 파일이 깨지지 않게 한다
+        public static void WriteAllTextAtomic(string path, string text)
+        {
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, text);
+            if (File.Exists(path)) File.Replace(tmp, path, null);
+            else File.Move(tmp, path);
+        }
+
+        // 파싱에 실패한 파일은 .bad로 복사해 두고(다음 저장이 덮어써도 복구 가능) 오류를 기록한다
+        public static void QuarantineBadFile(string path, Exception ex)
+        {
+            LogError(Path.GetFileName(path) + " 읽기 실패", ex);
+            try { File.Copy(path, path + ".bad", true); } catch { }
+        }
+
+        // 도메인/IP/어댑터 이름이 PowerShell 명령줄에 안전하게 들어갈 수 있는지 (따옴표·제어문자·끝 역슬래시 거부)
+        public static bool IsSafeArg(string s)
+        {
+            if (s == null || s.Length == 0 || s.EndsWith("\\")) return false;
+            foreach (char c in s) if (c == '"' || c < ' ') return false;
+            return true;
+        }
+
         public static List<Rule> LoadRules()
         {
             List<Rule> list = new List<Rule>();
@@ -206,7 +243,7 @@ namespace NetMonitor
                     list.Add(r);
                 }
             }
-            catch { }
+            catch (Exception ex) { QuarantineBadFile(ConfigPath, ex); }
             return list;
         }
 
@@ -219,7 +256,7 @@ namespace NetMonitor
                     .DeserializeObject(File.ReadAllText(DefaultPath)) as Dictionary<string, object>;
                 if (d != null && d.ContainsKey("InterfaceAlias")) return Convert.ToString(d["InterfaceAlias"]);
             }
-            catch { }
+            catch (Exception ex) { LogError("WifiRoute.default.json 읽기 실패", ex); }
             return null;
         }
 
@@ -314,7 +351,9 @@ namespace NetMonitor
         {
             try
             {
-                string path = Path.Combine(Dir, "WifiRoute.log");
+                // 동기화 로그는 보호 폴더(%ProgramData%\NetMonitor)에 있고, 예전 버전은 설치 폴더에 있었다
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "NetMonitor", "WifiRoute.log");
+                if (!File.Exists(path)) path = Path.Combine(Dir, "WifiRoute.log");
                 if (!File.Exists(path)) return null;
                 string tail;
                 using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -593,7 +632,7 @@ namespace NetMonitor
                     foreach (object o in known) s.KnownMacs.Add(Convert.ToString(o));
                 }
             }
-            catch { }
+            catch (Exception ex) { Store.QuarantineBadFile(PathOf, ex); }
             return s;
         }
 
@@ -612,9 +651,9 @@ namespace NetMonitor
                 Configured = true;
                 d["Configured"] = true; d["FreeAdapters"] = list; d["PaidThresholdKBps"] = PaidThresholdKBps;
                 if (KnownSeeded) d["KnownMacs"] = KnownMacs;
-                File.WriteAllText(PathOf, new JavaScriptSerializer().Serialize(d));
+                Store.WriteAllTextAtomic(PathOf, new JavaScriptSerializer().Serialize(d));
             }
-            catch { }
+            catch (Exception ex) { Store.LogError("NetMonitor.settings.json 저장 실패", ex); }
         }
 
         public bool IsFree(string name, string mac, string description)
@@ -787,13 +826,13 @@ namespace NetMonitor
                         if (byName || byDesc)
                         {
                             d["InterfaceAlias"] = c.NewName; d["InterfaceDescription"] = c.NewDescription;
-                            File.WriteAllText(dp, js.Serialize(d));
+                            Store.WriteAllTextAtomic(dp, js.Serialize(d));
                             c.DefaultUpdated = true;
                         }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Store.LogError("기본 인터페이스 파일 갱신 실패", ex); }
             try
             {
                 string cp = Path.Combine(Store.Dir, "WifiRoute.config.json");
@@ -816,16 +855,16 @@ namespace NetMonitor
                             else if (string.Equals(Convert.ToString(d["InterfaceAlias"]), c.OldName, StringComparison.OrdinalIgnoreCase)) { d["InterfaceAlias"] = c.NewName; hit = true; }
                             if (hit) c.RulesRenamed++;
                         }
-                        if (c.RulesRenamed > 0) File.WriteAllText(cp, js.Serialize(arr));
+                        if (c.RulesRenamed > 0) { File.Copy(cp, cp + ".bak", true); Store.WriteAllTextAtomic(cp, js.Serialize(arr)); }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { Store.LogError("규칙 파일의 어댑터 이름 갱신 실패", ex); }
         }
 
         static void Log(string msg)
         {
-            try { File.AppendAllText(Path.Combine(Store.Dir, "WifiRoute.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + msg + Environment.NewLine); }
+            try { File.AppendAllText(Path.Combine(Store.Dir, "NetMonitor.log"), "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + msg + Environment.NewLine); }
             catch { }
         }
     }

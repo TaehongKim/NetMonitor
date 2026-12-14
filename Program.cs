@@ -253,7 +253,7 @@ namespace NetMonitor
 
             // 중복 실행 방지 (데모 모드는 실행 중인 본 앱과 따로 뜰 수 있게 다른 이름 사용)
             bool created;
-            using (Mutex mutex = new Mutex(true, demo ? @"Local\NetMonitor.Tim.Demo" : @"Local\NetMonitor.Tim", out created))
+            using (Mutex mutex = new Mutex(true, demo ? @"Local\NetMonitor.Demo" : @"Local\NetMonitor", out created))
             {
                 if (!created) return;
                 Application.EnableVisualStyles();

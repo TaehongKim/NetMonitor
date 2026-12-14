@@ -41,7 +41,8 @@ if ($RemoveRoutes -and (Test-Path $route)) {
 
 # 2) 자동 동기화 작업 제거. 작업은 SYSTEM 소유라 일반 권한으론 조회가 안 되므로,
 #    한 번이라도 동기화가 돌았다는 흔적(로그)이 있을 때만 제거를 시도한다.
-if (-not $SkipTask -and (Test-Path $route) -and (Test-Path (Join-Path $Dir 'WifiRoute.log'))) {
+$syncLog = (Test-Path (Join-Path $env:ProgramData 'NetMonitor\WifiRoute.log')) -or (Test-Path (Join-Path $Dir 'WifiRoute.log'))
+if (-not $SkipTask -and (Test-Path $route) -and $syncLog) {
     Write-Host '자동 동기화 작업을 제거합니다 (관리자 권한 확인 창이 뜹니다)...'
     Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$route`" -UninstallTask"
 }

@@ -9,3 +9,7 @@ obj/
 NetMonitor.settings.json
 dist/
 WifiRoute.state.json
+NetMonitor.log
+*.bad
+*.bak
+*.tmp
