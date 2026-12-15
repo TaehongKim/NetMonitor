@@ -4,6 +4,8 @@ import SystemConfiguration
 
 public final class HelperListener: NSObject, NSXPCListenerDelegate {
     private let consoleUID: () -> uid_t?
+    /// Which client UIDs may connect, given the console user. Production: HelperIdentity.permits (non-root console user only).
+    private let uidPolicy: (uid_t, uid_t?) -> Bool
     private let mainOperations: MainInterfaceOperations
     private let rulesOperations: HelperRulesOperations
     private let wakeHandler: () -> Void
@@ -22,38 +24,38 @@ public final class HelperListener: NSObject, NSXPCListenerDelegate {
         }, mainOperations: PrivilegedMainOperations(), wakeHandler: onWake,
            clientRequirement: { HelperIdentity.loadClientRequirement() })
     }
-    init(consoleUID: @escaping () -> uid_t?, mainOperations: MainInterfaceOperations = PrivilegedMainOperations(), rulesOperations: HelperRulesOperations = PrivilegedRulesOperations(), wakeHandler: @escaping () -> Void = {}, clientRequirement: (() -> String?)? = nil) {
-        self.consoleUID = consoleUID; self.mainOperations = mainOperations; self.rulesOperations = rulesOperations; self.wakeHandler = wakeHandler
+    init(consoleUID: @escaping () -> uid_t?, mainOperations: MainInterfaceOperations = PrivilegedMainOperations(), rulesOperations: HelperRulesOperations = PrivilegedRulesOperations(), wakeHandler: @escaping () -> Void = {}, clientRequirement: (() -> String?)? = nil, uidPolicy: @escaping (uid_t, uid_t?) -> Bool = HelperIdentity.permits) {
+        self.consoleUID = consoleUID; self.uidPolicy = uidPolicy; self.mainOperations = mainOperations; self.rulesOperations = rulesOperations; self.wakeHandler = wakeHandler
         self.clientRequirement = clientRequirement; super.init()
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         let uid = connection.effectiveUserIdentifier
-        guard HelperIdentity.permits(clientUID: uid, consoleUID: consoleUID()) else { return false }
+        guard uidPolicy(uid, consoleUID()) else { return false }
         // The same user's arbitrary processes must not be able to drive a root helper: require the installed app's signature.
         if let provider = clientRequirement {
             guard let requirement = provider() else { return false }
             connection.setCodeSigningRequirement(requirement)
         }
         connection.exportedInterface = NSXPCInterface(with: NetMonitorHelperProtocol.self)
-        connection.exportedObject = HelperStatusService(uid: uid, consoleUID: consoleUID, operations: mainOperations, rules: rulesOperations, wakeHandler: wakeHandler, queue: operationQueue)
+        connection.exportedObject = HelperStatusService(isPermitted: { [uidPolicy, consoleUID] in uidPolicy(uid, consoleUID()) }, operations: mainOperations, rules: rulesOperations, wakeHandler: wakeHandler, queue: operationQueue)
         connection.resume()
         return true
     }
 }
 
 private final class HelperStatusService: NSObject, NetMonitorHelperProtocol {
-    private let uid: uid_t
-    private let consoleUID: () -> uid_t?
+    /// Re-checked on every call: the console user may change while a connection stays open.
+    private let isPermitted: () -> Bool
     private let operations: MainInterfaceOperations
     private let rules: HelperRulesOperations
     private let wakeHandler: () -> Void
     private let queue: DispatchQueue
-    init(uid: uid_t, consoleUID: @escaping () -> uid_t?, operations: MainInterfaceOperations, rules: HelperRulesOperations, wakeHandler: @escaping () -> Void, queue: DispatchQueue) {
-        self.uid = uid; self.consoleUID = consoleUID; self.operations = operations; self.rules = rules; self.wakeHandler = wakeHandler; self.queue = queue
+    init(isPermitted: @escaping () -> Bool, operations: MainInterfaceOperations, rules: HelperRulesOperations, wakeHandler: @escaping () -> Void, queue: DispatchQueue) {
+        self.isPermitted = isPermitted; self.operations = operations; self.rules = rules; self.wakeHandler = wakeHandler; self.queue = queue
     }
     func status(reply: @escaping (Bool, String) -> Void) {
-        guard HelperIdentity.permits(clientUID: uid, consoleUID: consoleUID()) else { reply(false, "Console user changed"); return }
+        guard isPermitted() else { reply(false, "Console user changed"); return }
         reply(true, "NetMonitor helper: development build")
     }
     func setMain(_ mac: String, reply: @escaping (Bool, String) -> Void) {
@@ -64,7 +66,7 @@ private final class HelperStatusService: NSObject, NetMonitorHelperProtocol {
     }
     func mainStatus(reply: @escaping (Bool, String) -> Void) {
         queue.async {
-            guard HelperIdentity.permits(clientUID: self.uid, consoleUID: self.consoleUID()) else { reply(false, "Console user changed"); return }
+            guard self.isPermitted() else { reply(false, "Console user changed"); return }
             do {
                 let data = try JSONEncoder().encode(self.operations.status())
                 reply(true, String(decoding: data, as: UTF8.self))
@@ -85,14 +87,14 @@ private final class HelperStatusService: NSObject, NetMonitorHelperProtocol {
     }
     private func performValue<T: Encodable>(reply: @escaping (Bool, String) -> Void, work: @escaping () throws -> T) {
         queue.async {
-            guard HelperIdentity.permits(clientUID: self.uid, consoleUID: self.consoleUID()) else { reply(false, "Console user changed"); return }
+            guard self.isPermitted() else { reply(false, "Console user changed"); return }
             do { reply(true, String(decoding: try JSONEncoder().encode(work()), as: UTF8.self)) }
             catch { reply(false, error.localizedDescription) }
         }
     }
     private func perform(reply: @escaping (Bool, String) -> Void, work: @escaping () throws -> Void) {
         queue.async {
-            guard HelperIdentity.permits(clientUID: self.uid, consoleUID: self.consoleUID()) else { reply(false, "Console user changed"); return }
+            guard self.isPermitted() else { reply(false, "Console user changed"); return }
             do { try work(); reply(true, "OK") }
             catch { reply(false, error.localizedDescription) }
         }

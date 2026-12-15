@@ -21,6 +21,9 @@ private struct TestRulesOperations: HelperRulesOperations {
     }
 }
 
+/// Same-user rule without the production "never root" clause, so these XPC tests also run when the test runner is root.
+private let sameUser: (uid_t, uid_t?) -> Bool = { client, console in console == client }
+
 final class HelperIdentityTests: XCTestCase {
     func testOnlyNonRootConsoleUserIsAccepted() {
         XCTAssertTrue(HelperIdentity.permits(clientUID: 501, consoleUID: 501))
@@ -29,9 +32,8 @@ final class HelperIdentityTests: XCTestCase {
         XCTAssertFalse(HelperIdentity.permits(clientUID: 501, consoleUID: nil))
     }
     func testAnonymousXPCConnection() throws {
-        guard geteuid() != 0 else { throw XCTSkip("Anonymous client test requires a non-root user") }
         let listener = NSXPCListener.anonymous()
-        let delegate = HelperListener(consoleUID: { geteuid() })
+        let delegate = HelperListener(consoleUID: { geteuid() }, uidPolicy: sameUser)
         listener.delegate = delegate
         listener.resume()
         defer { listener.invalidate(); withExtendedLifetime(delegate) {} }
@@ -45,9 +47,8 @@ final class HelperIdentityTests: XCTestCase {
         wait(for: [done], timeout: 5)
     }
     func testAnonymousXPCRejectsWrongConsoleUser() throws {
-        guard geteuid() != 0 else { throw XCTSkip("Anonymous client test requires a non-root user") }
         let listener = NSXPCListener.anonymous()
-        let delegate = HelperListener(consoleUID: { 0 })
+        let delegate = HelperListener(consoleUID: { geteuid() &+ 1 }, uidPolicy: sameUser)
         listener.delegate = delegate; listener.resume()
         defer { listener.invalidate(); withExtendedLifetime(delegate) {} }
         let done = expectation(description: "rejected connection")
@@ -58,9 +59,8 @@ final class HelperIdentityTests: XCTestCase {
         wait(for: [done], timeout: 5)
     }
     func testMainRequestUsesInjectedOperations() throws {
-        guard geteuid() != 0 else { throw XCTSkip("Anonymous client test requires a non-root user") }
         let listener = NSXPCListener.anonymous(), operations = TestMainOperations()
-        let delegate = HelperListener(consoleUID: { geteuid() }, mainOperations: operations)
+        let delegate = HelperListener(consoleUID: { geteuid() }, mainOperations: operations, uidPolicy: sameUser)
         listener.delegate = delegate; listener.resume()
         let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
         connection.remoteObjectInterface = NSXPCInterface(with: NetMonitorHelperProtocol.self)
@@ -76,14 +76,13 @@ final class HelperIdentityTests: XCTestCase {
         wait(for: [done], timeout: 5)
     }
     func testRulesOverAnonymousXPC() throws {
-        guard geteuid() != 0 else { throw XCTSkip("Anonymous client test requires a non-root user") }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = ProtectedRulesStore(directory: try ProtectedDirectory(path: dir.path, owner: geteuid()))
         let initial = try store.snapshot()
         let listener = NSXPCListener.anonymous()
-        let delegate = HelperListener(consoleUID: { geteuid() }, rulesOperations: TestRulesOperations(store: store))
+        let delegate = HelperListener(consoleUID: { geteuid() }, rulesOperations: TestRulesOperations(store: store), uidPolicy: sameUser)
         listener.delegate = delegate; listener.resume()
         let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
         connection.remoteObjectInterface = NSXPCInterface(with: NetMonitorHelperProtocol.self); connection.resume()
@@ -109,11 +108,10 @@ final class HelperIdentityTests: XCTestCase {
         wait(for: [done], timeout: 5)
     }
     func testWakeRequestCallsSchedulerHook() throws {
-        guard geteuid() != 0 else { throw XCTSkip("Anonymous client test requires a non-root user") }
         let listener = NSXPCListener.anonymous()
         let called = expectation(description: "wake handler")
         let replied = expectation(description: "wake reply")
-        let delegate = HelperListener(consoleUID: { geteuid() }, wakeHandler: { called.fulfill() })
+        let delegate = HelperListener(consoleUID: { geteuid() }, wakeHandler: { called.fulfill() }, uidPolicy: sameUser)
         listener.delegate = delegate; listener.resume()
         let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
         connection.remoteObjectInterface = NSXPCInterface(with: NetMonitorHelperProtocol.self); connection.resume()
