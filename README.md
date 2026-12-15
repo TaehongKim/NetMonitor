@@ -7,6 +7,8 @@ Wi-Fi 동글, 내장 무선랜, 이더넷, 테더링처럼 어댑터가 여러 �
 > **이 도구는 네트워크 어댑터가 2개 이상 연결된 Windows 환경에서 라우팅을 하기 위한 것입니다.**
 > 유선랜 + 무선랜, 무선랜 + 무선랜(내장 + USB 동글), 테더링 등 어댑터 종류는 상관없습니다. 어댑터가 하나뿐이면 보낼 곳을 고를 수 없으므로 모니터링 기능만 의미가 있습니다.
 
+> **macOS 버전(미리보기)** 도 있습니다. 메뉴 막대 앱으로, 아래 [macOS 버전](#macos-버전-미리보기)을 보세요.
+
 C# WinForms 단일 exe(약 44KB)이고, 윈도우에 기본 포함된 .NET Framework 4.x 위에서 돌아가므로 별도 런타임 설치가 필요 없습니다.
 
 ![트레이 아이콘 상태](docs/tray-states.png)
@@ -148,9 +150,9 @@ exe와 같은 폴더에 두는 파일입니다.
 | `WifiRoute.ps1` | 목적지별 라우팅 규칙을 실제 라우트에 반영하는 도구 (NetMonitor가 호출) |
 | `WifiRoute.config.json` | 내 라우팅 규칙. `WifiRoute.config.example.json`을 복사해서 사용 (git 제외) |
 | `WifiRoute.default.json` | 기본 어댑터 고정 설정 (`-SetDefault`로 생성, git 제외) |
-| `WifiRoute.state.json` | 규칙별로 마지막에 만든 IP 목록. 사라진 IP를 정리하는 데 쓰며 직접 고칠 필요 없음 (자동 생성, git 제외) |
+| `%ProgramData%\NetMonitor\WifiRoute.state.json` | 규칙별로 마지막에 만든 IP 목록. 사라진 IP를 정리하는 데 쓰며 직접 고칠 필요 없음 (자동 생성). 일반 사용자는 읽기만 가능한 보호 폴더 |
 | `NetMonitor.settings.json` | 무료 어댑터 목록과 유료 판정 임계 속도. 설정 탭에서 저장하면 갱신, 처음 실행하면 기본값 생성 (git 제외) |
-| `WifiRoute.log` | 동기화 로그 (git 제외) |
+| `%ProgramData%\NetMonitor\WifiRoute.log` | 동기화 로그 (1MB 넘으면 자동 정리). 앱 자체 오류는 설치 폴더의 `NetMonitor.log` |
 
 규칙 파일 형식:
 
@@ -198,7 +200,7 @@ exe와 같은 폴더에 두는 파일입니다.
 | **유선을 꽂으면 Wi-Fi가 끊겨요** | 일부 노트북은 유선이 연결되면 Wi-Fi를 자동으로 끕니다. 제조사 설정(BIOS/전원 관리 유틸리티)과 어댑터 드라이버 속성에서 "유선 연결 시 무선 끄기" 계열 옵션을 끄세요. Windows 정책 "인터넷 또는 Windows 도메인에 대한 동시 연결 수 최소화"(`fMinimizeConnections`)가 켜져 있으면 두 번째 연결이 제한될 수도 있습니다. |
 | **특정 사이트만 안 열려요** (다른 사이트는 되는데) | 연결 중인 망이 그 사이트를 막고 있을 수 있습니다. 규칙 추가 창에서 `IP 조회`로 사이트의 IP를 확인하고, 막히지 않은 어댑터로 보내는 규칙을 만드세요. 시스템 DNS가 이상한 값을 주는 것 같으면 DNS 서버를 `8.8.8.8` 등으로 바꿔 조회해 비교해 볼 수 있습니다. |
 | 규칙을 만들었는데 `불일치`/`경로 없음` | 규칙에 적은 어댑터가 지금 연결돼 있고 기본 게이트웨이가 있는지 확인하세요. 연결돼 있는데도 어긋나면 `지금 동기화`를 누르세요. |
-| 규칙 추가가 아무 반응이 없어요 | 관리자 권한 확인(UAC) 창이 다른 창 뒤에 떠 있거나 거절됐을 수 있습니다. 로그 파일 `WifiRoute.log`를 확인하세요. |
+| 규칙 추가가 아무 반응이 없어요 | 관리자 권한 확인(UAC) 창이 다른 창 뒤에 떠 있거나 거절됐을 수 있습니다. 로그 파일 `%ProgramData%\NetMonitor\WifiRoute.log`를 확인하세요. |
 | 자동 동기화가 `설치된 것으로 추정`으로 나와요 | 작업이 SYSTEM 소유라 일반 권한 앱에서는 직접 조회가 안 됩니다. 동기화 로그의 마지막 시각이 최근이면 정상입니다. |
 | 실행할 때 SmartScreen 경고가 떠요 | 서명되지 않은 exe라서 그렇습니다. `install.ps1`로 설치하면 차단 표시가 풀립니다. 직접 쓸 때는 파일 속성에서 `차단 해제`를 체크하세요. |
 | 빨강으로 바뀌지 않아요 | 설정 탭에서 무료 어댑터를 한 번 저장했는지 확인하세요. 임계 속도 미만의 통신은 무시합니다. |
@@ -219,6 +221,53 @@ bin\NetMonitor.exe --tray                 # 트레이로 바로 시작 (창으�
 ## 스크린샷 다시 찍기
 
 `NetMonitor.exe --demo`로 실행하면 실제 연결·규칙 대신 예시 데이터를 보여주고 MAC 주소를 가립니다(설정은 저장되지 않음). 본 앱이 트레이에서 실행 중이어도 따로 뜹니다. 이 문서의 스크린샷도 이 모드로 찍었습니다.
+
+## macOS 버전 (미리보기)
+
+`mac/` 폴더의 Swift 메뉴 막대 앱입니다. 목적지별 라우팅(호스트 라우트)과 기본 인터페이스(서비스 순서) 고정은 root 권한 헬퍼(LaunchDaemon)가 하고, 앱은 서명 값이 등록된 그 빌드만 헬퍼에 접속할 수 있습니다.
+
+**요구 사항**: macOS 15 이상, Apple Silicon 또는 Intel(유니버설 빌드), 관리자 계정.
+
+### 설치 / 업데이트
+
+1. [Releases](../../releases)에서 `NetMonitor-mac-vX.Y.Z.zip`을 내려받아 풉니다.
+2. 풀린 `NetMonitor` 폴더에서 터미널을 열고 실행합니다.
+
+   ```bash
+   ./install.sh
+   ```
+
+   관리자 암호를 한 번 묻습니다. 앱은 `~/Applications/NetMonitor.app`에 설치되고, 헬퍼는 `/Library/Application Support/NetMonitor`에 설치됩니다. 내려받은 파일의 격리 표시(quarantine)는 스크립트가 지웁니다.
+
+**업데이트**도 새 zip을 풀고 `./install.sh`를 다시 실행하면 됩니다. 실행 중인 앱을 종료하고, 헬퍼와 앱을 함께 교체하며, 헬퍼에 새 앱의 서명 값을 등록합니다. 규칙, 서비스 순서 고정, 라우트는 그대로 유지됩니다.
+
+> 앱만 따로 바꿔 넣으면 안 됩니다. 헬퍼는 등록된 앱 빌드만 받아들이므로 앱만 바꾸면 헬퍼에 접속할 수 없습니다. 항상 `install.sh`로 교체하세요.
+
+### 제거
+
+1. 앱의 설정 탭에서 **Restore service order**를 누르고, 규칙 탭에서 규칙을 모두 삭제한 뒤 앱을 종료합니다.
+2. `./uninstall.sh`를 실행합니다. 관리 중인 라우트나 서비스 순서 고정이 남아 있으면 제거를 거부합니다.
+3. `rm -rf ~/Applications/NetMonitor.app`로 앱을 지웁니다.
+
+### 소스에서 빌드
+
+Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요합니다.
+
+```bash
+cd mac
+./scripts/install.sh      # 이 Mac에서 빌드 후 설치/업데이트
+./scripts/package.sh      # 배포용 build/NetMonitor-mac-vX.Y.Z.zip(유니버설) + SHA256SUMS-mac.txt 생성
+swift test                # 테스트 (Command Line Tools만 있으면 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer 지정)
+```
+
+버전은 `mac/Resources/Info.plist`의 `CFBundleShortVersionString`에서 올립니다.
+
+### macOS 버전의 한계
+
+- Apple 인증서 없이 ad-hoc 서명합니다. 그래서 Finder에서 열 때가 아니라 `install.sh`로 설치해야 합니다.
+- 라우팅은 IPv4만 다룹니다.
+- 라우트가 생기기 전에 이미 열려 있던 TCP 연결은 기존 경로를 계속 씁니다. 새 연결부터 규칙 경로로 갑니다.
+- `nmroute` 명령줄 도구는 서명 값이 등록된 앱이 아니므로 헬퍼에 접속할 수 없습니다.
 
 ## 한계
 

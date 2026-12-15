@@ -804,7 +804,7 @@ namespace NetMonitor
             lblInfo.Text = busyMsg;   // 작업이 끝나면 RefreshRules()가 원래 상태 문구로 덮어쓴다
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try { Store.RunRouteTool(args); } catch { }
+                try { Store.RunRouteTool(args); } catch (Exception ex) { Store.LogError("WifiRoute.ps1 실행 실패", ex); }
                 try { BeginInvoke((MethodInvoker)delegate { SetBusy(false); RefreshRules(); }); }
                 catch (InvalidOperationException) { }
             });
@@ -818,6 +818,12 @@ namespace NetMonitor
                 // 고정 IP 모드: 체크한 IP들을 쉼표로 묶어 한 번에(관리자 권한 확인 1회) 추가
                 // 도메인 모드: 도메인 하나를 추가하고, 지정한 DNS 서버는 규칙에 저장되어 동기화 때마다 쓰인다
                 string target = d.SaveAsIps ? string.Join(",", d.SelectedIps.ToArray()) : d.Target;
+                if (!Store.IsSafeArg(target) || (d.DnsServer.Length > 0 && !Store.IsSafeArg(d.DnsServer)))
+                {
+                    MessageBox.Show(this, "목적지나 DNS 서버에 사용할 수 없는 문자(따옴표 등)가 들어 있습니다.", "입력 확인",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 string args = "-AddTarget \"" + target + "\" -Interface \"" + string.Join(",", d.Interfaces.ToArray()) +
                               "\" -Metric " + d.Metric;
                 if (!d.SaveAsIps && d.DnsServer.Length > 0) args += " -Dns \"" + d.DnsServer + "\"";
