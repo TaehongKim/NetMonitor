@@ -340,6 +340,49 @@ function Save-RouteState {
     ConvertTo-Json -InputObject $o -Depth 3 | Set-Content -Path $StatePath -Encoding UTF8
 }
 
+# ── IP 유지: CDN처럼 DNS 응답의 IP가 몇 분마다 바뀌는 서비스(Slack 등)는 한 번 본 IP를 일정 시간 라우트에 남긴다 ──
+$SeenPath      = Join-Path (Split-Path -Parent $StatePath) 'WifiRoute.seen.json'   # 상태 파일과 같은 보호 폴더. 규칙별 { IP: 마지막으로 DNS에서 본 시각(UTC) }
+$KeepHours     = 12
+$MaxIpsPerRule = 64
+
+function Get-SeenTable {
+    $h = @{}
+    if (Test-Path $SeenPath) {
+        try {
+            foreach ($p in (Get-Content $SeenPath -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties) {
+                $ips = @{}
+                foreach ($q in $p.Value.PSObject.Properties) { $ips[$q.Name] = [string]$q.Value }
+                $h[$p.Name] = $ips
+            }
+        }
+        catch { }
+    }
+    return $h
+}
+
+function Save-SeenTable {
+    param($Table)
+    ConvertTo-Json -InputObject $Table -Depth 4 | Set-Content -Path $SeenPath -Encoding UTF8
+}
+
+# 지금 조회된 IP + 최근 $KeepHours 시간 안에 본 IP. 지금 IP가 앞에 오고, 최대 $MaxIpsPerRule 개.
+function Merge-SeenIps {
+    param([string]$Target, [string[]]$Current)
+    $all = Get-SeenTable
+    $mine = if ($all.ContainsKey($Target)) { $all[$Target] } else { @{} }
+    $now = [DateTime]::UtcNow
+    foreach ($ip in $Current) { $mine[$ip] = $now.ToString('o') }
+    $limit = $now.AddHours(-$KeepHours).ToString('o')
+    $older = @($mine.Keys | Where-Object { $Current -notcontains $_ -and $mine[$_] -ge $limit } |
+        Sort-Object { $mine[$_] } -Descending)
+    $result = @(@($Current) + $older | Select-Object -First $MaxIpsPerRule)
+    $kept = @{}
+    foreach ($ip in $result) { $kept[$ip] = $mine[$ip] }
+    $all[$Target] = $kept
+    Save-SeenTable -Table $all
+    return $result
+}
+
 # 다른 규칙이 쓰고 있는 IP 집합 (IP 규칙 + 다른 도메인 규칙의 기억된 IP). 이 IP의 라우트는 함부로 지우면 안 된다.
 function Get-IpsInUse {
     param([string]$ExceptTarget)
@@ -398,10 +441,21 @@ function Set-RouteForEntry {
         return
     }
 
+    # 도메인 규칙(전체 추적)은 최근에 본 IP도 함께 유지한다
+    if (-not ($Entry.Target -as [ipaddress]) -and [bool](Get-EntryProp $Entry 'AllRecords' $true)) {
+        $ips = @(Merge-SeenIps -Target $Entry.Target -Current $ips)
+    }
+
+    # IP가 많아질 수 있으므로 라우트 테이블은 한 번만 읽는다
+    $table = @{}
+    foreach ($r in @(Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        if (-not $table.ContainsKey($r.DestinationPrefix)) { $table[$r.DestinationPrefix] = $r }
+    }
+
     $kept = 0
     foreach ($ip in $ips) {
         $prefix = "$ip/32"
-        $existing = Get-NetRoute -DestinationPrefix $prefix -ErrorAction SilentlyContinue | Select-Object -First 1
+        $existing = $table[$prefix]
         if ($existing -and $existing.InterfaceIndex -eq $ifc.InterfaceIndex -and $existing.NextHop -eq $ifc.Gateway) {
             $kept++
             continue
@@ -684,6 +738,9 @@ function Remove-RouteEntry {
     }
     $state.Remove($target.Target)
     Save-RouteState -State $state
+    $seen = Get-SeenTable
+    $seen.Remove([string]$target.Target)
+    Save-SeenTable -Table $seen
 
     $newCfg = @($cfg | Where-Object { $_.Target -ne $target.Target })
     Save-Config -ConfigList $newCfg
