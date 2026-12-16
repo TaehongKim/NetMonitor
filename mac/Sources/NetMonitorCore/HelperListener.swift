@@ -162,9 +162,12 @@ struct PrivilegedRulesOperations: HelperRulesOperations {
             RouteInterface(name: item.bsdName, alias: item.serviceName ?? item.displayName,
                 mac: item.macAddress ?? "", gateway: item.gateway ?? "", connected: item.isUp && !item.ipv4Addresses.isEmpty)
         }
-        let plan = try RouteSync.run(rules: snapshot.rules, interfaces: interfaces, resolved: resolved,
+        let seenStore = ProtectedSeenAddressStore(directory: directory)
+        let retained = IPRetention.merge(rules: snapshot.rules, resolved: resolved, seen: seenStore.load())
+        let plan = try RouteSync.run(rules: snapshot.rules, interfaces: interfaces, resolved: retained.resolved,
             ruleStore: ProtectedRuleRouteStateStore(directory: directory),
             journalStore: ProtectedRouteJournalStore(directory: directory), backend: MacRouteBackend())
+        try seenStore.save(retained.seen)
         return RuleSyncReport(ruleCount: snapshot.rules.count, plannedChanges: plan.actions.count)
     }
 }

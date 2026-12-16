@@ -22,6 +22,18 @@ public struct ProtectedRuleRouteStateStore: RuleRouteStateStore {
         try directory.write(JSONEncoder().encode(state), name: "route-state.json")
     }
 }
+/// Recently seen DNS addresses (see IPRetention). Only a cache: a missing or unreadable file means no history.
+public struct ProtectedSeenAddressStore {
+    private let directory: ProtectedDirectory
+    public init(directory: ProtectedDirectory) { self.directory = directory }
+    public func load() -> IPRetention.Seen {
+        guard let data = try? directory.read("seen-addresses.json") else { return [:] }
+        return (try? JSONDecoder().decode(IPRetention.Seen.self, from: data)) ?? [:]
+    }
+    public func save(_ seen: IPRetention.Seen) throws {
+        try directory.write(JSONEncoder().encode(seen), name: "seen-addresses.json")
+    }
+}
 public struct ProtectedMainInterfaceStateStore: MainInterfaceStateStore {
     private let directory: ProtectedDirectory
     public init(directory: ProtectedDirectory) { self.directory = directory }
