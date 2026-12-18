@@ -153,18 +153,32 @@ struct PrivilegedRulesOperations: HelperRulesOperations {
         }
     }
     private func syncLocked(_ snapshot: ProtectedRulesStore.Snapshot, directory: ProtectedDirectory) throws -> RuleSyncReport {
+        let adapters = AdapterDiscovery.list()
         var resolved: [String: [String]] = [:]
         for rule in snapshot.rules {
             let key = DNSLookup.normalize(rule.target).lowercased()
-            resolved[key] = try DNSLookup.resolve(key, server: rule.dns).addresses
+            if CloudFrontRanges.isTarget(key) {
+                // Ranges containing this Mac's own addresses or gateways are never routed.
+                var local: [String] = []
+                for adapter in adapters {
+                    local.append(contentsOf: adapter.ipv4Addresses)
+                    if let gateway = adapter.gateway { local.append(gateway) }
+                }
+                resolved[key] = try CloudFrontRanges.load(directory: directory, localAddresses: local)
+            } else {
+                resolved[key] = try DNSLookup.resolve(key, server: rule.dns).addresses
+            }
         }
-        let interfaces = AdapterDiscovery.list().map { item in
+        let interfaces = adapters.map { item in
             RouteInterface(name: item.bsdName, alias: item.serviceName ?? item.displayName,
                 mac: item.macAddress ?? "", gateway: item.gateway ?? "", connected: item.isUp && !item.ipv4Addresses.isEmpty)
         }
-        let plan = try RouteSync.run(rules: snapshot.rules, interfaces: interfaces, resolved: resolved,
+        let seenStore = ProtectedSeenAddressStore(directory: directory)
+        let retained = IPRetention.merge(rules: snapshot.rules, resolved: resolved, seen: seenStore.load())
+        let plan = try RouteSync.run(rules: snapshot.rules, interfaces: interfaces, resolved: retained.resolved,
             ruleStore: ProtectedRuleRouteStateStore(directory: directory),
             journalStore: ProtectedRouteJournalStore(directory: directory), backend: MacRouteBackend())
+        try seenStore.save(retained.seen)
         return RuleSyncReport(ruleCount: snapshot.rules.count, plannedChanges: plan.actions.count)
     }
 }

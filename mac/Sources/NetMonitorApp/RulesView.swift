@@ -288,8 +288,8 @@ struct RulesView: View {
                     case .mismatch(let actual, let scoped): status = "\(mismatch): \(actual.gateway) (\(actual.interface))\(scoped ? " [scoped]" : "")"
                     case .unavailable(let error): status = "\(unavailable): \(error)"
                     }
-                    lines.append("\(ip)/32 → \(route.gateway) (\(route.interface)) — \(status)")
-                case .delete(let ip, let route): lines.append("DELETE \(ip)/32 → \(route.gateway) (\(route.interface))")
+                    lines.append("\(RouteDestination.display(ip)) → \(route.gateway) (\(route.interface)) — \(status)")
+                case .delete(let ip, let route): lines.append("DELETE \(RouteDestination.display(ip)) → \(route.gateway) (\(route.interface))")
                 }
             }
             lines.append(contentsOf: plan.warnings)
