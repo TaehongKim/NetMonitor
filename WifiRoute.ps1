@@ -311,6 +311,7 @@ function Get-EntryProp {
 # 규칙 하나가 라우트로 만들어야 할 IP 목록. IP 규칙이면 그 IP 하나, 도메인이면 DNS 조회 결과(기본: 전체, 최대 32개).
 function Get-EntryIps {
     param($Entry)
+    if ($Entry.Target -eq $CloudFrontKey) { return @(Get-CloudFrontRanges) }
     if ($Entry.Target -as [ipaddress]) { return @([string]$Entry.Target) }
     $ips = @(Resolve-TargetAll -Target $Entry.Target -DnsServer ([string](Get-EntryProp $Entry 'Dns' '')))
     if ($ips.Count -eq 0) { return @() }
@@ -344,6 +345,89 @@ function Save-RouteState {
 $SeenPath      = Join-Path (Split-Path -Parent $StatePath) 'WifiRoute.seen.json'   # 상태 파일과 같은 보호 폴더. 규칙별 { IP: 마지막으로 DNS에서 본 시각(UTC) }
 $KeepHours     = 12
 $MaxIpsPerRule = 64
+
+# ── AWS CloudFront 대역 규칙: 목적지 이름 'cloudfront-ranges.aws'는 AWS가 공개한 CloudFront IPv4 대역(CIDR) 전체를 뜻한다 ──
+# Slack 등 CloudFront 뒤에 있는 서비스는 IP가 계속 바뀌므로, 개별 IP 대신 대역 전체를 지정한 인터페이스로 보낸다.
+$CloudFrontKey         = 'cloudfront-ranges.aws'
+$CloudFrontCache       = Join-Path (Split-Path -Parent $StatePath) 'aws-cloudfront.json'
+$CloudFrontMaxAgeHours = 24
+
+# 상태/라우트에 쓰는 값: IP면 /32, 이미 CIDR이면 그대로
+function ConvertTo-Prefix {
+    param([string]$Value)
+    if ($Value -match '/') { return $Value }
+    return "$Value/32"
+}
+
+function ConvertTo-IpNumber {
+    param([string]$Ip)
+    $b = ([ipaddress]$Ip).GetAddressBytes()
+    return ([long]$b[0] * 16777216) + ([long]$b[1] * 65536) + ([long]$b[2] * 256) + [long]$b[3]
+}
+
+function Test-CidrContains {
+    param([string]$Cidr, [string]$Ip)
+    $p = $Cidr -split '/'
+    $net = ConvertTo-IpNumber $p[0]
+    $size = [math]::Pow(2, 32 - [int]$p[1])
+    $n = ConvertTo-IpNumber $Ip
+    return ($n -ge $net -and $n -lt ($net + $size))
+}
+
+# 대역에 이 PC의 주소/게이트웨이/DNS가 들어 있으면 그 라우트가 로컬 통신을 가로챌 수 있어 제외한다
+function Get-LocalIpv4Addresses {
+    $list = @()
+    $list += @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress })
+    $list += @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object { $_.NextHop })
+    $list += @(Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
+    return @($list | Where-Object { $_ -and ($_ -as [ipaddress]) -and $_ -ne '0.0.0.0' } | Select-Object -Unique)
+}
+
+function Get-CloudFrontRanges {
+    $prefixes = @()
+    $fresh = (Test-Path $CloudFrontCache) -and (((Get-Date) - (Get-Item $CloudFrontCache).LastWriteTime).TotalHours -lt $CloudFrontMaxAgeHours)
+    if ($fresh) {
+        try { $prefixes = @(Get-Content $CloudFrontCache -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $prefixes = @() }
+    }
+    if ($prefixes.Count -eq 0) {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $web = Invoke-WebRequest -Uri 'https://ip-ranges.amazonaws.com/ip-ranges.json' -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+            # 파일이 2MB를 넘어 Invoke-RestMethod/ConvertFrom-Json 기본 한도에 걸릴 수 있어 직접 파싱한다
+            Add-Type -AssemblyName System.Web.Extensions
+            $js = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+            $js.MaxJsonLength = [int]::MaxValue
+            $doc = $js.DeserializeObject($web.Content)
+            $prefixes = @($doc['prefixes'] | Where-Object { $_['service'] -eq 'CLOUDFRONT' -and $_['ip_prefix'] } | ForEach-Object { [string]$_['ip_prefix'] })
+            if ($prefixes.Count -lt 20) { throw "CloudFront 대역이 비정상적으로 적음($($prefixes.Count)개)" }
+            ConvertTo-Json -InputObject @($prefixes) | Set-Content -Path $CloudFrontCache -Encoding UTF8
+            Write-Log "CloudFront IP 대역 갱신: $($prefixes.Count)개"
+        }
+        catch {
+            Write-Log "실패: CloudFront IP 대역 다운로드 ($($_.Exception.Message)) - 저장된 목록 사용"
+            $prefixes = @()
+            if (Test-Path $CloudFrontCache) {
+                try { $prefixes = @(Get-Content $CloudFrontCache -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $prefixes = @() }
+            }
+        }
+    }
+    if ($prefixes.Count -eq 0) { return @() }
+
+    $local = Get-LocalIpv4Addresses
+    $out = @()
+    foreach ($c in ($prefixes | Select-Object -Unique)) {
+        $parts = ([string]$c) -split '/'
+        if ($parts.Count -ne 2 -or $parts[1] -notmatch '^\d{1,2}$') { continue }
+        $len = [int]$parts[1]
+        if ($len -lt 8 -or $len -gt 32) { continue }
+        try { [void][ipaddress]$parts[0] } catch { continue }
+        $hit = $false
+        foreach ($ip in $local) { if (Test-CidrContains -Cidr $c -Ip $ip) { $hit = $true; break } }
+        if ($hit) { Write-Log "건너뜀: CloudFront 대역 $c 에 이 PC의 주소/게이트웨이/DNS가 포함됨"; continue }
+        $out += [string]$c
+    }
+    return $out
+}
 
 function Get-SeenTable {
     $h = @{}
@@ -442,7 +526,8 @@ function Set-RouteForEntry {
     }
 
     # 도메인 규칙(전체 추적)은 최근에 본 IP도 함께 유지한다
-    if (-not ($Entry.Target -as [ipaddress]) -and [bool](Get-EntryProp $Entry 'AllRecords' $true)) {
+    $isRange = ($Entry.Target -eq $CloudFrontKey)
+    if (-not $isRange -and -not ($Entry.Target -as [ipaddress]) -and [bool](Get-EntryProp $Entry 'AllRecords' $true)) {
         $ips = @(Merge-SeenIps -Target $Entry.Target -Current $ips)
     }
 
@@ -454,14 +539,15 @@ function Set-RouteForEntry {
 
     $kept = 0
     foreach ($ip in $ips) {
-        $prefix = "$ip/32"
+        $prefix = ConvertTo-Prefix $ip
         $existing = $table[$prefix]
         if ($existing -and $existing.InterfaceIndex -eq $ifc.InterfaceIndex -and $existing.NextHop -eq $ifc.Gateway) {
             $kept++
             continue
         }
 
-        Remove-ExistingRouteQuiet -Prefix $prefix
+        # 대역 규칙은 개수가 많아 처음 한 번이 오래 걸리므로, 기존 라우트가 없으면 정리 단계를 생략한다
+        if ($existing -or -not $isRange) { Remove-ExistingRouteQuiet -Prefix $prefix }
         $out = netsh interface ipv4 add route $prefix $ifc.InterfaceAlias $ifc.Gateway "metric=$($Entry.Metric)" store=persistent 2>&1
 
         $verify = Get-NetRoute -PolicyStore PersistentStore -DestinationPrefix $prefix -ErrorAction SilentlyContinue |
@@ -486,7 +572,7 @@ function Set-RouteForEntry {
     $inUse = Get-IpsInUse -ExceptTarget $Entry.Target
     foreach ($old in $prev) {
         if ($ips -contains $old -or $inUse.ContainsKey([string]$old)) { continue }
-        Remove-ExistingRouteQuiet -Prefix "$old/32"
+        Remove-ExistingRouteQuiet -Prefix (ConvertTo-Prefix $old)
         Write-Log "정리: $($Entry.Target) 의 IP 목록에서 사라진 $old 라우트 제거"
     }
     $state[$Entry.Target] = @($ips)
@@ -585,7 +671,7 @@ function Show-Status {
             if ($ips.Count -gt 0) {
                 $bad = @(); $okAlias = $null
                 foreach ($ip in $ips) {
-                    $r = Get-NetRoute -DestinationPrefix "$ip/32" -ErrorAction SilentlyContinue | Select-Object -First 1
+                    $r = Get-NetRoute -DestinationPrefix (ConvertTo-Prefix $ip) -ErrorAction SilentlyContinue | Select-Object -First 1
                     if (-not $r) { $bad += "$ip 라우트 없음"; continue }
                     $alias = (Get-NetAdapter -InterfaceIndex $r.InterfaceIndex -ErrorAction SilentlyContinue).Name
                     if ($candidates -contains $alias) { $okAlias = $alias } else { $bad += "$ip -> $alias" }
@@ -734,7 +820,7 @@ function Remove-RouteEntry {
     $toRemove += @(Get-EntryIps -Entry $target)
     $inUse = Get-IpsInUse -ExceptTarget $target.Target
     foreach ($ip in ($toRemove | Select-Object -Unique)) {
-        if (-not $inUse.ContainsKey([string]$ip)) { Remove-ExistingRouteQuiet -Prefix "$ip/32" }
+        if (-not $inUse.ContainsKey([string]$ip)) { Remove-ExistingRouteQuiet -Prefix (ConvertTo-Prefix $ip) }
     }
     $state.Remove($target.Target)
     Save-RouteState -State $state
