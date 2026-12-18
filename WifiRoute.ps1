@@ -260,8 +260,14 @@ function Set-DefaultInterfacePreference {
 }
 
 # ── 공용 함수 ────────────────────────────────────────────────
+# Get-NetIPConfiguration은 한 번에 수 초가 걸린다. 동기화는 규칙마다 이 목록이 필요하므로 한 번 읽은 결과를 잠시 재사용한다
+# (규칙 수만큼 반복 조회하면 동기화가 수 분 걸리고 그동안 시스템이 계속 바빠진다).
+$script:ActiveCache = $null
+$script:ActiveCacheAt = [datetime]::MinValue
+$ActiveCacheSeconds = 60
 function Get-ActiveInterfaces {
-    Get-NetIPConfiguration | Where-Object {
+    if ($script:ActiveCache -and ((Get-Date) - $script:ActiveCacheAt).TotalSeconds -lt $ActiveCacheSeconds) { return @($script:ActiveCache) }
+    $list = @(Get-NetIPConfiguration | Where-Object {
         $_.NetAdapter.Status -eq 'Up' -and $_.IPv4DefaultGateway
     } | ForEach-Object {
         [PSCustomObject]@{
@@ -270,7 +276,10 @@ function Get-ActiveInterfaces {
             IP             = $_.IPv4Address.IPAddress
             Gateway        = $_.IPv4DefaultGateway.NextHop
         }
-    }
+    })
+    $script:ActiveCache = $list
+    $script:ActiveCacheAt = Get-Date
+    return $list
 }
 
 function Resolve-Target {
