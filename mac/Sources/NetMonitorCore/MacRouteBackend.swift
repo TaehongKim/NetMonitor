@@ -37,7 +37,7 @@ public struct MacRouteBackend: RouteBackend {
         self.inspect = inspect; self.run = run
     }
     public func exactHostRoute(_ ip: String) throws -> ManagedRoute? {
-        try validateHost(ip)
+        try validateDestination(ip)
         let result = try inspect(ip)
         if result.isExactHost && result.isScoped { throw BackendError.scopedRoute }
         return result.exactHostRoute
@@ -45,19 +45,24 @@ public struct MacRouteBackend: RouteBackend {
     public func setHostRoute(_ ip: String, route: ManagedRoute) throws {
         try validateTarget(ip); try validateRoute(route)
         let operation = try exactHostRoute(ip) == nil ? "add" : "change"
-        try run(["-n", operation, "-host", ip, route.gateway])
+        try run(["-n", operation, kind(ip), ip, route.gateway])
     }
     public func deleteHostRoute(_ ip: String, route: ManagedRoute) throws {
         try validateTarget(ip); try validateRoute(route)
         guard try exactHostRoute(ip) == route else { throw BackendError.commandFailed("Host route changed before deletion") }
-        try run(["-n", "delete", "-host", ip, route.gateway])
+        try run(["-n", "delete", kind(ip), ip, route.gateway])
     }
+    /// A network destination ("13.224.0.0/14") is routed with -net, a plain address with -host.
+    private func kind(_ destination: String) -> String { RouteDestination.isNetwork(destination) ? "-net" : "-host" }
     private func validateTarget(_ value: String) throws {
         guard IPv4Policy.isAllowedRouteTarget(value) else { throw BackendError.invalidArgument }
     }
     private func validateHost(_ value: String) throws {
         var ip = in_addr()
         guard inet_pton(AF_INET, value, &ip) == 1, value != "0.0.0.0" else { throw BackendError.invalidArgument }
+    }
+    private func validateDestination(_ value: String) throws {
+        guard RouteDestination.isValid(value) else { throw BackendError.invalidArgument }
     }
     private func validateRoute(_ route: ManagedRoute) throws {
         try validateHost(route.gateway)

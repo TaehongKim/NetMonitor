@@ -99,8 +99,7 @@ public enum RoutePlanner {
             var mapped: [String: ManagedRoute] = [:]
             var invalidAddress = false
             for address in chosen {
-                var parsed = in_addr()
-                guard inet_pton(AF_INET, address, &parsed) == 1, address != "0.0.0.0" else {
+                guard RouteDestination.isValid(address) else {
                     warnings.append("Invalid host address: \(address)"); invalidAddress = true; continue
                 }
                 mapped[address] = ManagedRoute(interface: interface.name, gateway: interface.gateway)
@@ -115,8 +114,7 @@ public enum RoutePlanner {
         var actions: [RouteAction] = []
         var unsafeState = false
         for ip in Set(old.keys).union(next.keys).sorted() {
-            var address = in_addr()
-            guard inet_pton(AF_INET, ip, &address) == 1, ip != "0.0.0.0" else {
+            guard RouteDestination.isValid(ip) else {
                 warnings.append("Invalid managed host address: \(ip)"); unsafeState = true; continue
             }
             let before = old[ip] ?? [], after = next[ip] ?? []

@@ -106,6 +106,11 @@ public enum DNSLookup {
     public static func resolve(_ input: String, server: String? = nil, timeout: TimeInterval = 3) throws -> DNSResult {
         let started = ProcessInfo.processInfo.systemUptime
         let name = normalize(input)
+        if CloudFrontRanges.isTarget(name) {
+            // Previews and lookups outside the helper have no protected cache, so this downloads the AWS list.
+            let ranges = try CloudFrontRanges.load(directory: nil)
+            return DNSResult(addresses: ranges, milliseconds: (ProcessInfo.processInfo.systemUptime - started) * 1000)
+        }
         var literal = in_addr()
         if inet_pton(AF_INET, name, &literal) == 1 { return DNSResult(addresses: [name], milliseconds: 0) }
         let query = try queryPacket(name: name, id: UInt16.random(in: 0...UInt16.max))

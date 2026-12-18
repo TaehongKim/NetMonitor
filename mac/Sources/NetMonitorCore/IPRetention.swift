@@ -25,7 +25,8 @@ public enum IPRetention {
         var history: Seen = [:]
         for rule in rules {
             let target = key(rule)
-            guard rule.allRecords, !isIPv4(target) else { continue }
+            // The CloudFront range list is already complete; retention is for single addresses that rotate.
+            guard rule.allRecords, !isIPv4(target), !CloudFrontRanges.isTarget(target) else { continue }
             guard let current = resolved[target], !current.isEmpty else {
                 if let previous = seen[target] { history[target] = previous }
                 continue

@@ -47,22 +47,55 @@ public enum RouteInspection {
         return RouteLookup(destination: destination, interface: interface, gateway: gateway,
                            isExactHost: matches && flags.contains("HOST"), isScoped: flags.contains("IFSCOPE"))
     }
+    /// Parses `route -n get -net <network>`. With a prefix given, the kernel looks up that exact prefix, so the
+    /// route counts as ours-to-inspect only when destination and mask both equal the requested network.
+    public static func parseNetwork(_ output: String, network: RouteDestination.Network) throws -> RouteLookup {
+        var fields: [String: String] = [:]
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if ["destination", "mask", "interface", "gateway", "flags"].contains(key) {
+                guard fields[key] == nil else { throw InspectionError.malformedOutput }
+                fields[key] = value
+            }
+        }
+        guard let destination = fields["destination"], !destination.isEmpty,
+              let interface = fields["interface"], !interface.isEmpty,
+              let rawFlags = fields["flags"], rawFlags.hasPrefix("<"), rawFlags.hasSuffix(">") else { throw InspectionError.malformedOutput }
+        let flags = Set(rawFlags.dropFirst().dropLast().split(separator: ",").map(String.init))
+        let exact = destination == network.address && fields["mask"] == network.netmask && !flags.contains("HOST")
+        let gateway = fields["gateway"].flatMap { $0.isEmpty ? nil : $0 }
+        return RouteLookup(destination: destination, interface: interface, gateway: gateway,
+                           isExactHost: exact, isScoped: flags.contains("IFSCOPE"))
+    }
     public static func lookup(_ address: String) throws -> RouteLookup {
-        var parsed = in_addr()
-        guard inet_pton(AF_INET, address, &parsed) == 1, address != "0.0.0.0" else { throw InspectionError.invalidAddress }
+        let network = RouteDestination.network(address)
+        if RouteDestination.isNetwork(address) {
+            guard network != nil else { throw InspectionError.invalidAddress }
+        } else {
+            var parsed = in_addr()
+            guard inet_pton(AF_INET, address, &parsed) == 1, address != "0.0.0.0" else { throw InspectionError.invalidAddress }
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/sbin/route")
-        process.arguments = ["-n", "get", address]
+        process.arguments = network == nil ? ["-n", "get", address] : ["-n", "get", "-net", address]
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output; process.standardError = errors
         try process.run()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         let errorData = errors.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        let errorText = String(data: errorData, encoding: .utf8) ?? ""
         guard process.terminationStatus == 0 else {
-            throw InspectionError.commandFailed(String(data: errorData, encoding: .utf8) ?? "route lookup failed")
+            // No route with exactly this prefix exists yet.
+            if network != nil, (errorText + (String(data: data, encoding: .utf8) ?? "")).contains("not in table") {
+                return RouteLookup(destination: "", interface: "", gateway: nil, isExactHost: false, isScoped: false)
+            }
+            throw InspectionError.commandFailed(errorText.isEmpty ? "route lookup failed" : errorText)
         }
         guard let text = String(data: data, encoding: .utf8) else { throw InspectionError.malformedOutput }
+        if let network = network { return try parseNetwork(text, network: network) }
         return try parse(text, address: address)
     }
 }

@@ -7,6 +7,11 @@ import Foundation
 /// (or a compromised caller) must not be able to request one.
 public enum IPv4Policy {
     public static func isAllowedRouteTarget(_ value: String) -> Bool {
+        if RouteDestination.isNetwork(value) {
+            // A /8.../31 network: its first octet is fixed, so checking the base address covers the 0/127/224+ rules.
+            guard let network = RouteDestination.network(value), isAllowedRouteTarget(network.address) else { return false }
+            return !network.contains("169.254.0.1")             // must not swallow link-local
+        }
         var address = in_addr()
         guard inet_pton(AF_INET, value, &address) == 1 else { return false }
         let ip = UInt32(bigEndian: address.s_addr)

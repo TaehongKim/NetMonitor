@@ -58,8 +58,7 @@ public enum JournaledRouteExecutor {
         case .set(let address, let value): ip = address; route = value; operation = .set
         case .delete(let address, let value): ip = address; route = value; operation = .delete
         }
-        var address = in_addr()
-        guard inet_pton(AF_INET, ip, &address) == 1, ip != "0.0.0.0" else { throw JournalError.invalidHost }
+        guard RouteDestination.isValid(ip) else { throw JournalError.invalidHost }
         let before = try backend.exactHostRoute(ip)
         journal.pending = RouteJournal.Pending(operation: operation, ip: ip, desired: route,
                                                priorOwned: journal.owned[ip], before: .init(route: before))
@@ -84,8 +83,7 @@ public enum JournaledRouteExecutor {
         let journal = try store.load()
         guard let pending = journal.pending else { return .nothingPending }
         guard let before = pending.before else { return .unknownOriginalState }
-        var address = in_addr()
-        guard inet_pton(AF_INET, pending.ip, &address) == 1, pending.ip != "0.0.0.0" else { throw JournalError.invalidHost }
+        guard RouteDestination.isValid(pending.ip) else { throw JournalError.invalidHost }
         let current = try backend.exactHostRoute(pending.ip)
         return current == before.route ? .unchanged : .changed(current: current)
     }
