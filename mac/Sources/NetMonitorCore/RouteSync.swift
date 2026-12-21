@@ -38,7 +38,12 @@ public enum RouteSync {
         let old = try ruleStore.load(), journal = try journalStore.load()
         guard journal.pending == nil else { throw SyncError.recoveryRequired }
         let oldIPs = Set(old.values.flatMap { $0.keys })
-        guard oldIPs == Set(journal.owned.keys) else { throw SyncError.inconsistentState }
+        // The journal is written route by route and the rule state only at the end of a sync, so an interrupted
+        // sync leaves the journal ahead of the rule state. Extra journal-owned routes are ours: the delete loop
+        // below removes them unless a rule wants them. The reverse (rule state claims a route the journal does
+        // not own) and a missing rule state are not explainable that way and still require reconciliation.
+        let journalIPs = Set(journal.owned.keys)
+        guard oldIPs.isSubset(of: journalIPs), oldIPs == journalIPs || !oldIPs.isEmpty else { throw SyncError.inconsistentState }
         for routes in old.values {
             for (ip, route) in routes where journal.owned[ip] != route { throw SyncError.inconsistentState }
         }

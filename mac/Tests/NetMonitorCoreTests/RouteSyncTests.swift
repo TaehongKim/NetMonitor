@@ -63,4 +63,21 @@ final class RouteSyncTests: XCTestCase {
         XCTAssertThrowsError(try RouteSync.run(rules: [], interfaces: [], resolved: [:], ruleStore: state, journalStore: journal, backend: backend))
         XCTAssertEqual(backend.routes, journal.state.owned)
     }
+    func testJournalAheadOfRuleStateHealsAndRemovesStaleOwnedRoute() throws {
+        let rules = try JSONDecoder().decode([RouteRule].self, from: Data(#"[{"Target":"a.test","InterfaceAlias":"A"}]"#.utf8))
+        let interfaces = [RouteInterface(name: "en0", alias: "A", mac: "aa", gateway: "192.0.2.1", connected: true)]
+        let state = SyncRules(), journal = SyncJournal(), backend = SyncBackend()
+        let route = ManagedRoute(interface: "en0", gateway: "192.0.2.1")
+        state.state = ["a.test": ["203.0.113.1": route]]
+        journal.state.owned = ["203.0.113.1": route, "203.0.113.9": route] // interrupted sync left an extra route
+        backend.routes = journal.state.owned
+        _ = try RouteSync.run(rules: rules, interfaces: interfaces, resolved: ["a.test": ["203.0.113.1"]], ruleStore: state, journalStore: journal, backend: backend)
+        XCTAssertNil(backend.routes["203.0.113.9"]); XCTAssertEqual(Set(journal.state.owned.keys), ["203.0.113.1"])
+    }
+    func testRuleStateClaimingUnownedRouteStillRequiresReconciliation() throws {
+        let state = SyncRules(), journal = SyncJournal(), backend = SyncBackend()
+        let route = ManagedRoute(interface: "en0", gateway: "192.0.2.1")
+        state.state = ["a.test": ["203.0.113.1": route]]
+        XCTAssertThrowsError(try RouteSync.run(rules: [], interfaces: [], resolved: [:], ruleStore: state, journalStore: journal, backend: backend))
+    }
 }

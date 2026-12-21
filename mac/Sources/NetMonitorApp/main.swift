@@ -550,6 +550,10 @@ struct SettingsView: View {
         monitor.start()
         if !CommandLine.arguments.contains("--tray") { openWindow() }
     }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openWindow()   // re-launching (Finder, Spotlight, `open`) brings the window back
+        return true
+    }
     private func rebuildMenu() {
         let menu = NSMenu()
         menu.delegate = self
@@ -664,10 +668,15 @@ struct SettingsView: View {
             newWindow.contentView = NSHostingView(rootView: ContentView(monitor: monitor))
             window = newWindow
         }
+        // Show in the Dock and Cmd+Tab while the window is open.
+        NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); return false }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.hide(nil)   // X hides the app (like Cmd+H); Dock icon / Cmd+Tab brings it back
+        return false
+    }
 }
 
 let application = NSApplication.shared
