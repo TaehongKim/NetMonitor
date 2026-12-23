@@ -110,8 +110,10 @@ public struct RuleSyncReport: Codable, Equatable {
     public let ruleCount: Int
     public let plannedChanges: Int
     public let warnings: [String]
-    public init(ruleCount: Int, plannedChanges: Int, warnings: [String] = []) {
-        self.ruleCount = ruleCount; self.plannedChanges = plannedChanges; self.warnings = warnings
+    /// Kernel route changes this sync made (absent in reports from older helpers).
+    public let counts: RouteSync.Counts?
+    public init(ruleCount: Int, plannedChanges: Int, warnings: [String] = [], counts: RouteSync.Counts? = nil) {
+        self.ruleCount = ruleCount; self.plannedChanges = plannedChanges; self.warnings = warnings; self.counts = counts
     }
 }
 struct PrivilegedRulesOperations: HelperRulesOperations {
@@ -149,7 +151,7 @@ struct PrivilegedRulesOperations: HelperRulesOperations {
                 return RuleSyncReport(ruleCount: 0, plannedChanges: 0, warnings: warnings + ["No saved rule configuration; routes unchanged."])
             }
             let result = try syncLocked(snapshot, directory: directory)
-            return RuleSyncReport(ruleCount: result.ruleCount, plannedChanges: result.plannedChanges, warnings: warnings)
+            return RuleSyncReport(ruleCount: result.ruleCount, plannedChanges: result.plannedChanges, warnings: warnings + result.warnings, counts: result.counts)
         }
     }
     private func syncLocked(_ snapshot: ProtectedRulesStore.Snapshot, directory: ProtectedDirectory) throws -> RuleSyncReport {
@@ -166,7 +168,9 @@ struct PrivilegedRulesOperations: HelperRulesOperations {
                 }
                 resolved[key] = try CloudFrontRanges.load(directory: directory, localAddresses: local)
             } else {
-                resolved[key] = try DNSLookup.resolve(key, server: rule.dns).addresses
+                // A name that does not resolve (typo, removed site) only skips its own rule: the planner keeps that
+                // rule's previous routes and reports it, while every other rule is still applied.
+                resolved[key] = try? DNSLookup.resolve(key, server: rule.dns).addresses
             }
         }
         let interfaces = adapters.map { item in
@@ -175,11 +179,12 @@ struct PrivilegedRulesOperations: HelperRulesOperations {
         }
         let seenStore = ProtectedSeenAddressStore(directory: directory)
         let retained = IPRetention.merge(rules: snapshot.rules, resolved: resolved, seen: seenStore.load())
+        var counts = RouteSync.Counts()
         let plan = try RouteSync.run(rules: snapshot.rules, interfaces: interfaces, resolved: retained.resolved,
             ruleStore: ProtectedRuleRouteStateStore(directory: directory),
-            journalStore: ProtectedRouteJournalStore(directory: directory), backend: MacRouteBackend())
+            journalStore: ProtectedRouteJournalStore(directory: directory), backend: MacRouteBackend(), counts: &counts)
         try seenStore.save(retained.seen)
-        return RuleSyncReport(ruleCount: snapshot.rules.count, plannedChanges: plan.actions.count)
+        return RuleSyncReport(ruleCount: snapshot.rules.count, plannedChanges: plan.actions.count, warnings: plan.warnings, counts: counts)
     }
 }
 

@@ -7,8 +7,15 @@ public struct RouteLookup: Equatable {
     public let gateway: String?
     public let isExactHost: Bool
     public let isScoped: Bool
+    /// WASCLONED: a per-destination cache entry the kernel made itself (for example when a socket bound to an
+    /// interface, as Tailscale's are, connected). It is not a configured route and may be replaced at will.
+    public let isCloned: Bool
+    public init(destination: String, interface: String, gateway: String?, isExactHost: Bool, isScoped: Bool, isCloned: Bool = false) {
+        self.destination = destination; self.interface = interface; self.gateway = gateway
+        self.isExactHost = isExactHost; self.isScoped = isScoped; self.isCloned = isCloned
+    }
     public var exactHostRoute: ManagedRoute? {
-        isExactHost ? ManagedRoute(interface: interface, gateway: gateway ?? "") : nil
+        isExactHost && !isCloned ? ManagedRoute(interface: interface, gateway: gateway ?? "") : nil
     }
 }
 
@@ -45,7 +52,8 @@ public enum RouteInspection {
         if matches && !flags.contains("HOST") { throw InspectionError.malformedOutput }
         let gateway = fields["gateway"].flatMap { $0.isEmpty ? nil : $0 }
         return RouteLookup(destination: destination, interface: interface, gateway: gateway,
-                           isExactHost: matches && flags.contains("HOST"), isScoped: flags.contains("IFSCOPE"))
+                           isExactHost: matches && flags.contains("HOST"), isScoped: flags.contains("IFSCOPE"),
+                           isCloned: flags.contains("WASCLONED"))
     }
     /// Parses `route -n get -net <network>`. With a prefix given, the kernel looks up that exact prefix, so the
     /// route counts as ours-to-inspect only when destination and mask both equal the requested network.
