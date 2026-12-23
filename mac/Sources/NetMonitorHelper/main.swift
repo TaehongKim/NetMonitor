@@ -23,7 +23,8 @@ let scheduler = SyncScheduler { completion in
     DispatchQueue.global(qos: .utility).async {
         do {
             let report = try HelperAutomaticSync.perform()
-            fputs("Automatic sync completed: \(report.ruleCount) rule(s), \(report.plannedChanges) planned change(s).\n", stderr)
+            let c = report.counts ?? RouteSync.Counts()
+            fputs("Automatic sync completed: \(report.ruleCount) rule(s); added \(c.added), changed \(c.changed), removed \(c.removed), restored \(c.restored).\n", stderr)
             for warning in report.warnings { fputs("Automatic sync warning: \(warning)\n", stderr) }
         } catch { fputs("Automatic sync skipped: \(error.localizedDescription)\n", stderr) }
         completion()

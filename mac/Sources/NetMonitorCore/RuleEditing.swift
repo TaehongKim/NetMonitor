@@ -53,6 +53,21 @@ public enum RuleEditing {
         if let dns = dns, !dns.isEmpty { fields["Dns"] = .string(DNSLookup.normalize(dns)) }
         return rules + [RouteRule(fields: fields)]
     }
+    /// Replaces the rule at `index` with one built from the given values, keeping its position and metric.
+    /// The same checks as `add` apply; the edited rule may keep its own destination.
+    public static func replace(in rules: [RouteRule], at index: Int, target: String, adapters: [RuleAdapter],
+                               dns: String? = nil, allRecords: Bool = true) throws -> [RouteRule] {
+        guard rules.indices.contains(index) else { throw Error.invalidTarget }
+        var others = rules
+        let old = others.remove(at: index)
+        var metric = 1
+        if case .number(let value) = old.fields["Metric"], value >= 1, value.rounded() == value { metric = Int(value) }
+        guard let edited = try add(to: others, target: target, adapters: adapters, metric: metric, dns: dns, allRecords: allRecords).last else {
+            throw Error.invalidTarget
+        }
+        others.insert(edited, at: index)
+        return others
+    }
     public static func remove(from rules: [RouteRule], targets: [String]) throws -> [RouteRule] {
         let wanted = Set(targets.map(key))
         guard !wanted.isEmpty, wanted.isSubset(of: Set(rules.map { key($0.target) })) else { throw Error.missingTarget }

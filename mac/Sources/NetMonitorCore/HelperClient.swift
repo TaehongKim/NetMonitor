@@ -33,14 +33,18 @@ public enum HelperClient {
         }
     }
     public static func loadRules(completion: @escaping (Result<ProtectedRulesStore.Snapshot, Error>) -> Void) {
-        request(operation: { proxy, reply in proxy.loadRules(reply: reply) }) { result in
+        // the helper answers on its serial queue, which may be busy with a long route sync for a while
+        request(connection: NSXPCConnection(machServiceName: HelperIdentity.machService, options: .privileged), timeout: 120,
+                operation: { proxy, reply in proxy.loadRules(reply: reply) }) { result in
             completion(result.flatMap { string in Result { try JSONDecoder().decode(ProtectedRulesStore.Snapshot.self, from: Data(string.utf8)) } })
         }
     }
     public static func replaceRules(_ rules: [RouteRule], expectedRevision: String, completion: @escaping (Result<ProtectedRulesStore.Snapshot, Error>) -> Void) {
         do {
             let data = try JSONEncoder().encode(rules)
-            request(operation: { proxy, reply in proxy.replaceRules(data, expectedRevision: expectedRevision, reply: reply) }) { result in
+            // the helper answers on its serial queue, which may be busy with a long route sync for a while
+            request(connection: NSXPCConnection(machServiceName: HelperIdentity.machService, options: .privileged), timeout: 120,
+                    operation: { proxy, reply in proxy.replaceRules(data, expectedRevision: expectedRevision, reply: reply) }) { result in
                 completion(result.flatMap { string in Result { try JSONDecoder().decode(ProtectedRulesStore.Snapshot.self, from: Data(string.utf8)) } })
             }
         } catch { completion(.failure(error)) }

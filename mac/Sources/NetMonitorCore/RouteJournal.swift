@@ -50,7 +50,9 @@ public enum JournaledRouteExecutor {
             }
         }
     }
-    public static func execute(_ action: RouteAction, store: RouteJournalStore, backend: RouteBackend) throws {
+    /// Returns true when the kernel route was actually added, changed or removed (false when it already matched).
+    @discardableResult
+    public static func execute(_ action: RouteAction, store: RouteJournalStore, backend: RouteBackend) throws -> Bool {
         var journal = try store.load()
         guard journal.pending == nil else { throw JournalError.recoveryRequired }
         let ip: String, route: ManagedRoute, operation: RouteJournal.Pending.Operation
@@ -64,13 +66,25 @@ public enum JournaledRouteExecutor {
                                                priorOwned: journal.owned[ip], before: .init(route: before))
         try store.save(journal)
         let result = RouteExecutor.execute([action], owned: journal.owned, backend: backend)[0]
-        guard result.succeeded else { throw JournalError.actionFailed(result.message ?? "Route operation failed") }
+        guard result.succeeded else {
+            // A failed action that left the route exactly as it was changed nothing: drop the pending entry so
+            // later syncs are not blocked forever. Any other outcome keeps it for reconciliation.
+            if let current = try? Optional(backend.exactHostRoute(ip)), current == before {
+                journal.pending = nil
+                try? store.save(journal)
+            }
+            throw JournalError.actionFailed(result.message ?? "Route operation failed")
+        }
         switch operation {
         case .set: journal.owned[ip] = route
         case .delete: journal.owned.removeValue(forKey: ip)
         }
         journal.pending = nil
         try store.save(journal)
+        switch operation {
+        case .set: return before != route
+        case .delete: return before != nil
+        }
     }
 
     public enum RecoveryAssessment: Equatable {
@@ -86,6 +100,30 @@ public enum JournaledRouteExecutor {
         guard RouteDestination.isValid(pending.ip) else { throw JournalError.invalidHost }
         let current = try backend.exactHostRoute(pending.ip)
         return current == before.route ? .unchanged : .changed(current: current)
+    }
+    /// Settles a pending entry when the kernel state leaves no doubt about the outcome. Returns false (and changes
+    /// nothing) when it is still ambiguous, i.e. a route exists that is neither the recorded one nor ours.
+    /// - route as recorded before the operation: nothing happened, drop the entry
+    /// - no host route at all (e.g. an interface reset flushed it): nothing to conflict with, drop the entry;
+    ///   a pending delete is then complete, so ownership is released
+    /// - the route a pending set wanted: the set completed, record it as owned
+    public static func reconcileStalePending(store: RouteJournalStore, backend: RouteBackend) throws -> Bool {
+        var journal = try store.load()
+        guard let pending = journal.pending else { return true }
+        guard RouteDestination.isValid(pending.ip) else { throw JournalError.invalidHost }
+        let current = try backend.exactHostRoute(pending.ip)
+        if let before = pending.before, current == before.route {
+            // unchanged
+        } else if current == nil {
+            if pending.operation == .delete { journal.owned.removeValue(forKey: pending.ip) }
+        } else if pending.operation == .set, current == pending.desired {
+            journal.owned[pending.ip] = pending.desired
+        } else {
+            return false
+        }
+        journal.pending = nil
+        try store.save(journal)
+        return true
     }
     /// Safe only when the observed route is unchanged; ownership remains untouched.
     public static func discardUnchangedPending(store: RouteJournalStore, backend: RouteBackend) throws {

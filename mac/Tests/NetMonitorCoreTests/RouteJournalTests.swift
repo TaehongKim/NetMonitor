@@ -52,8 +52,8 @@ final class RouteJournalTests: XCTestCase {
         let desired = ManagedRoute(interface: "en1", gateway: "198.51.100.1")
         backend.routes["203.0.113.1"] = external
         XCTAssertThrowsError(try JournaledRouteExecutor.execute(.set(ip: "203.0.113.1", route: desired), store: store, backend: backend))
-        XCTAssertEqual(try JournaledRouteExecutor.assessRecovery(store: store, backend: backend), .unchanged)
-        try JournaledRouteExecutor.discardUnchangedPending(store: store, backend: backend)
+        // the failed set left the route exactly as it was, so the pending entry is dropped right away
+        XCTAssertEqual(try JournaledRouteExecutor.assessRecovery(store: store, backend: backend), .nothingPending)
         XCTAssertNil(store.journal.pending)
         XCTAssertTrue(store.journal.owned.isEmpty)
         XCTAssertEqual(backend.routes["203.0.113.1"], external)
