@@ -16,10 +16,14 @@ struct RulesView: View {
     @AppStorage("rules.firstRecordOnly") private var firstOnly = false
     @State private var message: String?
     @State private var lookingUp = false
+    /// Index of the rule being edited in the form below (nil while adding a new rule).
+    @State private var editingIndex: Int?
+    /// Hosts the looked-up page loads its parts from (style sheets, scripts, images) that have no rule yet.
+    @State private var relatedHosts: [String] = []
     @State private var lookupGeneration = UUID()
     @State private var previewing = false
-    @State private var previewText = ""
-    @State private var showPreview = false
+    /// Route preview result per rule (normalized lowercased target): short text for the column, per-address detail for the tooltip.
+    @State private var ruleStatus: [String: RuleRouteStatus] = [:]
     @State private var serverRevision: String?
     @State private var serverRules: [RouteRule]?
     @State private var serverBusy = false
@@ -47,23 +51,41 @@ struct RulesView: View {
             HStack {
                 Button(t("Import from file"), action: openRules)
                 Button(t("Export to file"), action: saveRules)
-                Button(t("Preview routes"), action: previewRoutes).disabled(previewing || rules.isEmpty)
+                Button(t(previewing ? "Checking routes…" : "Preview routes"), action: previewRoutes).disabled(previewing || rules.isEmpty)
+                Button(t("Save and apply rules"), action: saveHelperRules).disabled(serverRevision == nil)
+                if serverRevision == nil { Button(t("Retry connection"), action: refreshStoredRules) }
+                Spacer()
+            }
+            Text(t("Saving applies routes immediately.")).foregroundStyle(.secondary)
+            HStack {
+                let allSelected = !rules.isEmpty && selected.count == rules.count
+                Button(t(allSelected ? "Deselect all" : "Select all")) {
+                    selected = allSelected ? [] : Set(rules.indices)
+                }.disabled(rules.isEmpty)
+                Button(t("Edit"), action: beginEdit).disabled(selected.count != 1)
+                    .help(t("Select one rule to edit its destination, adapter and DNS below."))
+                Button(t("Delete selected"), action: deleteSelected).disabled(selected.isEmpty)
+                Button(t("Change selected"), action: changeSelected).disabled(selected.isEmpty || !hasValidPriority)
                 Spacer()
             }
             HStack {
-                Button(t("Save and apply rules"), action: saveHelperRules).disabled(serverRevision == nil)
-                if serverRevision == nil { Button(t("Retry connection"), action: refreshStoredRules) }
-                Text(t("Saving applies routes immediately.")).foregroundStyle(.secondary)
-            }
+                Text("").frame(width: 20)
+                Text(t("Destination")).frame(width: 200, alignment: .leading)
+                Text(t("Adapter")).frame(width: 170, alignment: .leading)
+                Text(t("DNS")).frame(width: 110, alignment: .leading)
+                Text(t("Route status")).frame(minWidth: 160, alignment: .leading)
+                Spacer()
+            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
             List {
                 ForEach(rules.indices, id: \.self) { index in
                     HStack {
                         Toggle("", isOn: Binding(get: { selected.contains(index) }, set: { value in
                             if value { selected.insert(index) } else { selected.remove(index) }
-                        })).labelsHidden()
-                        Text(rules[index].target).frame(minWidth: 140, alignment: .leading)
-                        Text(rules[index].aliases.joined(separator: " → ")).frame(minWidth: 150, alignment: .leading)
-                        Text(rules[index].dns ?? t("System DNS")).foregroundStyle(.secondary)
+                        })).labelsHidden().frame(width: 20)
+                        Text(rules[index].target).lineLimit(1).truncationMode(.middle).frame(width: 200, alignment: .leading)
+                        Text(rules[index].aliases.joined(separator: " → ")).lineLimit(1).frame(width: 170, alignment: .leading)
+                        Text(rules[index].dns ?? t("System DNS")).foregroundStyle(.secondary).lineLimit(1).frame(width: 110, alignment: .leading)
+                        statusCell(for: rules[index]).frame(minWidth: 160, alignment: .leading)
                         Spacer()
                     }
                 }
@@ -71,7 +93,16 @@ struct RulesView: View {
             HStack {
                 TextField(t("Domain or IPv4"), text: $target)
                 TextField(t("DNS (optional)"), text: $dns).frame(width: 160)
-                Button(t("Lookup"), action: lookup).disabled(lookingUp || target.isEmpty)
+                Button(t(lookingUp ? "Looking up…" : "Lookup"), action: lookup).disabled(lookingUp || target.isEmpty)
+            }
+            if !relatedHosts.isEmpty {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(t("Related addresses:")).foregroundStyle(.secondary)
+                    Text(relatedHosts.joined(separator: ", ")).lineLimit(2).textSelection(.enabled)
+                    Spacer()
+                    Button(t("Add related"), action: addRelated).disabled(!hasValidPriority)
+                        .help(t("Adds these addresses with the adapter selected below."))
+                }
             }
             HStack {
                 Picker(t("Adapter"), selection: $adapter) {
@@ -88,7 +119,13 @@ struct RulesView: View {
                 }
                 Toggle(t("First record only"), isOn: $firstOnly)
                 Spacer()
-                Button(t("Add"), action: addRule).disabled(!hasValidPriority || target.isEmpty)
+                if editingIndex != nil {
+                    Button(t("Cancel edit"), action: endEdit)
+                    Button(t("Save changes"), action: saveEdit).disabled(!hasValidPriority || target.isEmpty)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(t("Add"), action: addRule).disabled(!hasValidPriority || target.isEmpty)
+                }
             }
             if useFallback && !priority.isEmpty {
                 ScrollView(.horizontal) {
@@ -104,15 +141,13 @@ struct RulesView: View {
                     }
                 }.frame(height: 35)
             }
-            HStack {
-                Button(t("Delete selected"), action: deleteSelected).disabled(selected.isEmpty)
-                Button(t("Change selected"), action: changeSelected).disabled(selected.isEmpty || !hasValidPriority)
-                Spacer()
-            }
             if let message = message { CopyableMessage(message: message) }
         }.padding().disabled(serverBusy || monitor.demo || !draftReady)
         .onAppear { initializeRules() }
         .onChange(of: rules) { _, updated in
+            if let index = editingIndex, !updated.indices.contains(index) { editingIndex = nil }
+            let keys = Set(updated.map { DNSLookup.normalize($0.target).lowercased() })
+            ruleStatus = ruleStatus.filter { keys.contains($0.key) }
             guard draftReady && !monitor.demo else { return }
             do {
                 try FileManager.default.createDirectory(at: draftURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -120,14 +155,6 @@ struct RulesView: View {
                 try encoder.encode(updated).write(to: draftURL, options: .atomic)
                 draftAvailable = true
             } catch { message = t("Could not save the rule draft.") + " " + error.localizedDescription }
-        }
-        .sheet(isPresented: $showPreview) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(t("Route preview")).font(.headline)
-                Text(t("No managed state was supplied; removals cannot be determined.")).foregroundStyle(.secondary)
-                ScrollView { Text(previewText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                HStack { Spacer(); Button(t("Close")) { showPreview = false } }
-            }.padding().frame(minWidth: 620, minHeight: 360)
         }
     }
     private func initializeRules() {
@@ -212,7 +239,15 @@ struct RulesView: View {
                 serverBusy = false
                 switch result {
                 case .success(let report):
-                    message = t("Synchronization completed. Planned changes:") + " \(report.plannedChanges)"
+                    if let c = report.counts {
+                        message = t("Synchronization completed.") + " " + [
+                            "\(t("Added")) \(c.added)", "\(t("Changed")) \(c.changed)",
+                            "\(t("Removed")) \(c.removed)", "\(t("Restored")) \(c.restored)"
+                        ].joined(separator: " · ")
+                        if !report.warnings.isEmpty { message! += "\n" + t("Skipped:") + " " + report.warnings.joined(separator: "; ") }
+                    } else {
+                        message = t("Synchronization completed. Planned changes:") + " \(report.plannedChanges)"
+                    }
                 case .failure(let error):
                     message = t(afterSave ? "Rules were saved, but route application failed; some routes may have changed." : "Synchronization failed; some routes may have changed.") + " " + error.localizedDescription
                 }
@@ -227,6 +262,46 @@ struct RulesView: View {
             try encoder.encode(rules).write(to: url, options: .atomic)
             message = t("Exported rules. Network routes are unchanged.")
         } catch { message = error.localizedDescription }
+    }
+    private func beginEdit() {
+        guard selected.count == 1, let index = selected.first, rules.indices.contains(index) else { return }
+        let rule = rules[index]
+        // map the rule's adapters (by MAC first, then by name) back to the adapters this Mac has now
+        let names: [String] = rule.aliases.enumerated().compactMap { position, alias in
+            let mac = rule.macs.indices.contains(position) ? rule.macs[position] : ""
+            let found = monitor.allAdapters.first { !mac.isEmpty && $0.macAddress?.caseInsensitiveCompare(mac) == .orderedSame }
+                ?? monitor.allAdapters.first { ($0.serviceName ?? $0.displayName) == alias }
+            return found?.bsdName
+        }
+        editingIndex = index
+        target = rule.target; dns = rule.dns ?? ""; firstOnly = !rule.allRecords; relatedHosts = []
+        adapter = names.first ?? ""
+        useFallback = names.count > 1; priority = names.count > 1 ? names : []
+        message = names.count == rule.aliases.count ? t("Editing rule. Change the values below and save.")
+            : t("Editing rule. Some adapters of this rule are not on this Mac; choose them again.")
+    }
+    private func endEdit() {
+        editingIndex = nil; target = ""; dns = ""; firstOnly = false; useFallback = false; priority = []; message = nil
+    }
+    private func saveEdit() {
+        guard let index = editingIndex, hasValidPriority else { return }
+        do {
+            rules = try RuleEditing.replace(in: rules, at: index, target: target, adapters: selectedAdapters, dns: dns, allRecords: !firstOnly)
+            selected = []; dirty = true
+            endEdit()
+            message = t("Rule changed. Save and apply rules to update routes.")
+        } catch { message = error.localizedDescription }
+    }
+    private func addRelated() {
+        guard hasValidPriority else { return }
+        var updated = rules, added: [String] = [], failed: [String] = []
+        for host in relatedHosts {
+            do { updated = try RuleEditing.add(to: updated, target: host, adapters: selectedAdapters, dns: dns, allRecords: !firstOnly); added.append(host) }
+            catch { failed.append("\(host) (\(error.localizedDescription))") }
+        }
+        rules = updated; relatedHosts = []; selected = []; dirty = true
+        message = t("Added related addresses:") + " " + added.joined(separator: ", ")
+            + (failed.isEmpty ? "" : "\n" + t("Not added:") + " " + failed.joined(separator: ", "))
     }
     private func addRule() {
         guard hasValidPriority else { return }
@@ -245,18 +320,46 @@ struct RulesView: View {
         catch { message = error.localizedDescription }
     }
     private func lookup() {
-        let name = target, server = dns, generation = UUID()
-        lookupGeneration = generation; lookingUp = true
+        let name = DNSLookup.normalize(target).lowercased(), server = dns, generation = UUID()
+        let existing = Set(rules.map { DNSLookup.normalize($0.target).lowercased() })
+        lookupGeneration = generation; lookingUp = true; relatedHosts = []
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try DNSLookup.resolve(name, server: server) }
+            var literal = in_addr()
+            let isName = inet_pton(AF_INET, name, &literal) != 1 && !CloudFrontRanges.isTarget(name)
+            // Only a name that resolves can be a web page worth scanning for the hosts it loads parts from.
+            var related: [String] = [], relatedError: String?
+            if isName, case .success = result {
+                do {
+                    for host in try RelatedHosts.discover(name) where !existing.contains(host) {
+                        if let found = try? DNSLookup.resolve(host, server: server), !found.addresses.isEmpty { related.append(host) }
+                    }
+                } catch { relatedError = error.localizedDescription }
+            }
             DispatchQueue.main.async {
                 guard lookupGeneration == generation else { return }
                 lookingUp = false
+                relatedHosts = related
                 switch result {
-                case .success(let value): message = value.addresses.joined(separator: ", ") + String(format: " (%.1f ms)", value.milliseconds)
+                case .success(let value):
+                    message = value.addresses.joined(separator: ", ") + String(format: " (%.1f ms)", value.milliseconds)
+                    if let relatedError { message! += "\n" + t("Could not read the page for related addresses:") + " " + relatedError }
+                    else if isName && related.isEmpty { message! += "\n" + t("No related addresses without a rule.") }
                 case .failure(let error): message = t("DNS lookup failed") + ": " + name + " — " + error.localizedDescription
                 }
             }
+        }
+    }
+    @ViewBuilder private func statusCell(for rule: RouteRule) -> some View {
+        let key = DNSLookup.normalize(rule.target).lowercased()
+        if previewing && ruleStatus[key] == nil {
+            Text(t("Checking…")).foregroundStyle(.secondary)
+        } else if let status = ruleStatus[key] {
+            Text(status.summary).lineLimit(1)
+                .foregroundStyle(status.ok ? Color.green : Color.orange)
+                .help(status.detail)
+        } else {
+            Text("—").foregroundStyle(.secondary).help(t("Press Preview routes to check."))
         }
     }
     private func previewRoutes() {
@@ -266,36 +369,55 @@ struct RulesView: View {
                            mac: item.macAddress ?? "", gateway: item.gateway ?? "",
                            connected: item.isUp && !item.ipv4Addresses.isEmpty)
         }
-        let noChanges = t("No route changes planned.")
-        let lookupFailed = t("DNS lookup failed")
+        let lookupFailed = t("DNS lookup failed"), noRoutes = t("No routes planned")
         let matches = t("Matches"), missing = t("Host route missing"), mismatch = t("Route mismatch"), unavailable = t("Route lookup unavailable")
-        previewing = true
+        previewing = true; ruleStatus = [:]; message = nil
         DispatchQueue.global(qos: .userInitiated).async {
-            var resolved: [String: [String]] = [:], lines: [String] = []
+            var resolved: [String: [String]] = [:], failed: [String: String] = [:]
             for rule in snapshot {
                 let key = DNSLookup.normalize(rule.target).lowercased()
                 do { resolved[key] = try DNSLookup.resolve(key, server: rule.dns).addresses }
-                catch { lines.append("\(lookupFailed): \(rule.target) — \(error.localizedDescription)") }
+                catch { failed[key] = error.localizedDescription }
             }
             let plan = RoutePlanner.plan(rules: snapshot, interfaces: interfaces, resolved: resolved, previous: [:])
-            for action in plan.actions {
-                switch action {
-                case .set(let ip, let route):
+            var result: [String: RuleRouteStatus] = [:]
+            for rule in snapshot {
+                let key = DNSLookup.normalize(rule.target).lowercased()
+                if let error = failed[key] {
+                    result[key] = RuleRouteStatus(summary: lookupFailed, detail: error, ok: false); continue
+                }
+                let routes = plan.desiredByTarget[key] ?? [:]
+                guard !routes.isEmpty else {
+                    let reason = plan.warnings.first { $0.hasSuffix(": \(rule.target)") } ?? noRoutes
+                    result[key] = RuleRouteStatus(summary: noRoutes, detail: reason, ok: false); continue
+                }
+                var ok = 0, absent = 0, wrong = 0, lines: [String] = []
+                for (ip, route) in routes.sorted(by: { $0.key < $1.key }) {
                     let status: String
                     switch RouteVerifier.verify(ip: ip, expected: route) {
-                    case .matches: status = matches
-                    case .missingHostRoute: status = missing
-                    case .mismatch(let actual, let scoped): status = "\(mismatch): \(actual.gateway) (\(actual.interface))\(scoped ? " [scoped]" : "")"
-                    case .unavailable(let error): status = "\(unavailable): \(error)"
+                    case .matches: ok += 1; status = matches
+                    case .missingHostRoute: absent += 1; status = missing
+                    case .mismatch(let actual, let scoped): wrong += 1; status = "\(mismatch): \(actual.gateway) (\(actual.interface))\(scoped ? " [scoped]" : "")"
+                    case .unavailable(let error): wrong += 1; status = "\(unavailable): \(error)"
                     }
                     lines.append("\(RouteDestination.display(ip)) → \(route.gateway) (\(route.interface)) — \(status)")
-                case .delete(let ip, let route): lines.append("DELETE \(RouteDestination.display(ip)) → \(route.gateway) (\(route.interface))")
                 }
+                var parts = ["\(matches) \(ok)/\(routes.count)"]
+                if absent > 0 { parts.append("\(missing) \(absent)") }
+                if wrong > 0 { parts.append("\(mismatch) \(wrong)") }
+                result[key] = RuleRouteStatus(summary: parts.joined(separator: " · "), detail: lines.joined(separator: "\n"), ok: ok == routes.count)
             }
-            lines.append(contentsOf: plan.warnings)
-            if lines.isEmpty { lines.append(noChanges) }
-            let text = lines.joined(separator: "\n")
-            DispatchQueue.main.async { previewText = text; previewing = false; showPreview = true }
+            let warnings = plan.warnings
+            DispatchQueue.main.async {
+                ruleStatus = result; previewing = false
+                if !warnings.isEmpty { message = warnings.joined(separator: "\n") }
+            }
         }
     }
+}
+
+struct RuleRouteStatus: Equatable {
+    let summary: String
+    let detail: String
+    let ok: Bool
 }

@@ -25,4 +25,16 @@ final class RuleEditingTests: XCTestCase {
         XCTAssertThrowsError(try RuleEditing.add(to: [], target: "a.test", adapters: []))
         XCTAssertThrowsError(try RuleEditing.add(to: [], target: "a.test", adapters: [.init(alias: "en0")], dns: "not-an-ip"))
     }
+    func testReplaceKeepsPositionAndMetricAndChecksDuplicates() throws {
+        let a = RuleAdapter(alias: "Wi-Fi"), b = RuleAdapter(alias: "ZTE Mobile Broadband", mac: "ca:ea:f8:d3:df:de")
+        var rules = try RuleEditing.add(to: [], target: "one.test", adapters: [a], metric: 5)
+        rules = try RuleEditing.add(to: rules, target: "wwv2.example.com", adapters: [a])
+        rules = try RuleEditing.add(to: rules, target: "three.test", adapters: [a])
+        let edited = try RuleEditing.replace(in: rules, at: 1, target: "wwwv2.example.com", adapters: [b], dns: "1.1.1.1", allRecords: false)
+        XCTAssertEqual(edited.map(\.target), ["one.test", "wwwv2.example.com", "three.test"])
+        XCTAssertEqual(edited[1].aliases, ["ZTE Mobile Broadband"]); XCTAssertEqual(edited[1].dns, "1.1.1.1"); XCTAssertFalse(edited[1].allRecords)
+        let same = try RuleEditing.replace(in: rules, at: 0, target: "one.test", adapters: [b])
+        XCTAssertEqual(same[0].fields["Metric"], .number(5))
+        XCTAssertThrowsError(try RuleEditing.replace(in: rules, at: 1, target: "three.test", adapters: [a]))
+    }
 }
